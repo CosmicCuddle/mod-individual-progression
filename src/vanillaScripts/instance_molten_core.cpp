@@ -29,7 +29,8 @@
 #include "molten_core.h"
 
 #include "ProgressionSystem.h"
-#include "AqualQuintessencePolicy.h"
+#include "AqualQuintessenceSave.h"
+#include "Base64.h"
 #include "Chat.h"
 #include "Group.h"
 #include "Item.h"
@@ -662,26 +663,24 @@ public:
             // Disabled or previously progressed lockouts keep legacy handling.
             if (!AqualEnabled() || _aqualLegacy)
             {
-                data << "AQ1 0 ";
+                data << "AQ2 0 ";
                 return;
             }
             if (_aqualInvalid)
             {
-                data << "AQ1 3 ";
+                data << "AQ2 3 ";
                 return;
             }
-            if (_aqual.Frozen())
+            bool const frozen = _aqual.Frozen();
+            auto const bytes = frozen ? IPAqualQuintessence::EncodeFrozen(_aqual)
+                : IPAqualQuintessence::EncodeObserved(_aqualRoster);
+            if (bytes.empty())
             {
-                data << "AQ1 2 " << _aqual.RuneMask() << ' ' << _aqual.Shares().size() << ' ';
-                for (auto const& share : _aqual.Shares())
-                    data << share.character << ' ' << share.allowance << ' ' << share.used << ' ';
+                data << "AQ2 3 ";
+                return;
             }
-            else
-            {
-                data << "AQ1 1 " << _aqualRoster.size() << ' ';
-                for (auto id : _aqualRoster)
-                    data << id << ' ';
-            }
+            data << "AQ2 " << (frozen ? 2 : 1) << ' '
+                << Acore::Encoding::Base64::Encode(bytes) << ' ';
         }
 
         void ReadSaveDataMore(std::istringstream& data) override
@@ -696,7 +695,7 @@ public:
                 return;
             }
             unsigned mode = 0;
-            if (tag != "AQ1" || !(data >> mode))
+            if (tag != "AQ2" || !(data >> mode))
             {
                 _aqualInvalid = true;
                 return;
@@ -706,53 +705,21 @@ public:
                 _aqualLegacy = true;
                 return;
             }
-            if (mode == 1)
-            {
-                unsigned count = 0;
-                if (!(data >> count) || count > IPAqualQuintessence::MaxRaidMembers)
-                {
-                    _aqualInvalid = true;
-                    return;
-                }
-                for (unsigned i = 0; i < count; ++i)
-                {
-                    IPAqualQuintessence::CharacterId id = 0;
-                    if (!(data >> id) || !id ||
-                        std::find(_aqualRoster.begin(), _aqualRoster.end(), id) != _aqualRoster.end())
-                    {
-                        _aqualInvalid = true;
-                        return;
-                    }
-                    _aqualRoster.push_back(id);
-                }
-                return;
-            }
-            if (mode == 2)
-            {
-                unsigned mask = 0, count = 0;
-                std::vector<IPAqualQuintessence::Share> shares;
-                if (!(data >> mask >> count) || count == 0 || count > IPAqualQuintessence::MaxRaidMembers)
-                {
-                    _aqualInvalid = true;
-                    return;
-                }
-                for (unsigned i = 0; i < count; ++i)
-                {
-                    IPAqualQuintessence::Share share;
-                    if (!(data >> share.character >> share.allowance >> share.used))
-                    {
-                        _aqualInvalid = true;
-                        return;
-                    }
-                    shares.push_back(share);
-                }
-                _aqualInvalid = !_aqual.Restore(shares, mask);
-                for (unsigned i = 0; i < MAX_MC_LINKED_BOSS_OBJ; ++i)
-                    if ((mask & (1u << i)) && GetBossState(linkedBossObjData[i].bossId) != DONE)
-                        _aqualInvalid = true;
-                return;
-            }
             _aqualInvalid = true;
+            if (mode != 1 && mode != 2)
+                return;
+            std::string encoded, extra;
+            if (!(data >> encoded) || encoded.size() >
+                4 * ((IPAqualQuintessence::MaxSavePayload + 2) / 3) || (data >> extra))
+                return;
+            auto const bytes = Acore::Encoding::Base64::Decode(encoded);
+            if (!bytes || Acore::Encoding::Base64::Encode(*bytes) != encoded ||
+                !IPAqualQuintessence::DecodeSave(*bytes, mode == 2, _aqualRoster, _aqual))
+                return;
+            for (unsigned i = 0; i < MAX_MC_LINKED_BOSS_OBJ; ++i)
+                if ((_aqual.RuneMask() & (1u << i)) && GetBossState(linkedBossObjData[i].bossId) != DONE)
+                    return;
+            _aqualInvalid = false;
         }
 
     private:
