@@ -305,9 +305,9 @@ IndividualProgression.doableNaxx40Bosses_Razuvious = 0
 #
 IndividualProgression.MoltenCore.ManualRuneHandling = 1
 
-# Per-lockout logical Quintessence allowance for the seven Molten Core runes.
+# Per-lockout logical Aqual Quintessence allowance for the seven Molten Core runes.
 # Counts real participants, excludes headless Playerbots. Requires manual rune
-# handling. Both Aqual and Eternal Quintessence use the same allowance.
+# handling. Eternal Quintessence remains reusable and spends no Aqual allowance.
 # Default OFF until native and gameplay acceptance. Enable before a fresh
 # lockout; change only during a stopped-server configuration update.
 # Seven is fixed by the number of runes, not an item-template charge change.
