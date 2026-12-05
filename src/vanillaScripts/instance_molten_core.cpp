@@ -101,6 +101,7 @@ namespace
         Player* player;
         GameObject* rune;
         bool consumed = false;
+        bool completed = false;
     };
     thread_local AqualEffectPermit* activeAqualEffect = nullptr;
 
@@ -626,6 +627,11 @@ public:
                 candidate.CanDouse(player->GetGUID().GetCounter(), index, true);
         }
 
+        unsigned RemainingAqualUses(Player const* player) const
+        {
+            return _aqual.Remaining(player->GetGUID().GetCounter());
+        }
+
         bool CommitDouse(Player* player, GameObject* go)
         {
             if (!CanDouse(player, go))
@@ -808,6 +814,8 @@ class spell_ip_aqual_quintessence : public SpellScript
         if (!mc || !mc->UsesAqualAllowances() || RuneIndex(go->GetEntry()) >= MAX_MC_LINKED_BOSS_OBJ)
             return SPELL_CAST_OK;
         Player* player = GetCaster()->ToPlayer();
+        if (GetSpell()->GetSpellInfo()->Speed != 0.0f || GetSpell()->GetSpellInfo()->IsChanneled())
+            return SPELL_FAILED_BAD_TARGETS;
         if (!ValidQuintessence(player, GetCastItem()) || !mc->CanDouse(player, go))
         {
             if (player && player->GetSession())
@@ -816,6 +824,18 @@ class spell_ip_aqual_quintessence : public SpellScript
             return SPELL_FAILED_DONT_REPORT;
         }
         return SPELL_CAST_OK;
+    }
+
+    void PreserveVialUntilSuccessfulFinalUse()
+    {
+        GameObject* go = GetExplTargetGObj();
+        AqualInstance* mc = GetAqualInstance(go);
+        Player* player = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+        Item* item = GetCastItem();
+        if (mc && mc->UsesAqualAllowances() && RuneIndex(go->GetEntry()) < MAX_MC_LINKED_BOSS_OBJ &&
+            ValidQuintessence(player, item) && item->GetEntry() == 17333 &&
+            GetSpell()->GetSpellInfo()->Speed == 0.0f && !GetSpell()->GetSpellInfo()->IsChanneled())
+            GetSpell()->SetCastItemConsumptionSuppressed(true);
     }
 
     void HandleOpenLock(SpellEffIndex index)
@@ -831,11 +851,17 @@ class spell_ip_aqual_quintessence : public SpellScript
         ScopedAqualEffect scope(player, go);
         // Reuse native lock validation and native gossip dispatch.
         GetSpell()->EffectOpenLock(index);
+        // Only a committed final use restores the ordinary native decrement.
+        // Eternal Quintessence is not affected by this physical-item override.
+        if (scope.permit.completed && GetCastItem() && GetCastItem()->GetEntry() == 17333 &&
+            mc->RemainingAqualUses(player) == 0)
+            GetSpell()->SetCastItemConsumptionSuppressed(false);
     }
 
     void Register() override
     {
         OnCheckCast += SpellCheckCastFn(spell_ip_aqual_quintessence::CheckCast);
+        OnCast += SpellCastFn(spell_ip_aqual_quintessence::PreserveVialUntilSuccessfulFinalUse);
         OnEffectHitTarget += SpellEffectFn(spell_ip_aqual_quintessence::HandleOpenLock,
             EFFECT_ALL, SPELL_EFFECT_OPEN_LOCK);
     }
@@ -861,6 +887,7 @@ public:
             activeAqualEffect->consumed = true;
             if (!mc->CommitDouse(player, go))
                 return true;
+            activeAqualEffect->completed = true;
             if (player->GetSpellCooldownDelay(SPELL_AQUAL_QUINTESSENCE))
             {
                 int32 cooldownredux = sConfigMgr->GetOption<int>("IndividualProgression.MoltenCore.AqualEssenceCooldownReduction", 0);
