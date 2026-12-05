@@ -36,6 +36,7 @@
 #include "Player.h"
 #include "Spell.h"
 #include "SpellScript.h"
+#include "SpellScriptLoader.h"
 #include "WorldSession.h"
 #include <sstream>
 
@@ -636,9 +637,10 @@ public:
                 return false;
             _runeStatus[go->GetEntry()] = true;
             go->SetFlag(GAMEOBJECT_FLAGS, GO_FLAG_NOT_SELECTABLE);
-            if (GameObject* circle = go->GetLinkedTrap())
-                circle->DespawnOrUnsummon();
-            if (GameObject* circle = instance->GetGameObject(_circlesGUIDs[linkedBossObjData[index].bossId]))
+            GameObject* circle = go->GetLinkedTrap();
+            if (!circle)
+                circle = instance->GetGameObject(_circlesGUIDs[linkedBossObjData[index].bossId]);
+            if (circle)
                 circle->DespawnOrUnsummon();
             _circlesGUIDs[linkedBossObjData[index].bossId].Clear();
             SaveToDB();
@@ -846,7 +848,12 @@ public:
 
     bool OnGossipHello(Player* player, GameObject* go) override
     {
-        if (AqualInstance* mc = GetAqualInstance(go); mc && mc->UsesAqualAllowances())
+        AqualInstance* mc = GetAqualInstance(go);
+        // A wrong instance-script binding must not fall through to a free
+        // douse while this feature is configured on.
+        if (AqualEnabled() && go->GetMapId() == 409 && !mc)
+            return true;
+        if (mc && mc->UsesAqualAllowances())
         {
             if (!activeAqualEffect || activeAqualEffect->consumed ||
                 activeAqualEffect->player != player || activeAqualEffect->rune != go)
