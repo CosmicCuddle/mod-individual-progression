@@ -101,6 +101,7 @@ namespace
     {
         Player* player;
         GameObject* rune;
+        bool eternal;
         bool consumed = false;
         bool completed = false;
     };
@@ -110,8 +111,8 @@ namespace
     {
         AqualEffectPermit permit;
         AqualEffectPermit* previous;
-        ScopedAqualEffect(Player* player, GameObject* rune)
-            : permit{player, rune, false}, previous(activeAqualEffect)
+        ScopedAqualEffect(Player* player, GameObject* rune, bool eternal)
+            : permit{player, rune, eternal}, previous(activeAqualEffect)
         {
             activeAqualEffect = &permit;
         }
@@ -603,7 +604,7 @@ public:
             return changed;
         }
 
-        bool CanDouse(Player* player, GameObject* go)
+        bool CanDouse(Player* player, GameObject* go, bool eternal)
         {
             if (!UsesAqualAllowances() || _aqualInvalid || !RealParticipant(player) ||
                 !go || player->GetMap() != instance || go->GetMap() != instance ||
@@ -622,10 +623,12 @@ public:
             if (_aqualInvalid)
                 return false;
             if (_aqual.Frozen())
-                return _aqual.CanDouse(player->GetGUID().GetCounter(), index, true);
+                return eternal ? _aqual.CanEternalDouse(index, true) :
+                    _aqual.CanDouse(player->GetGUID().GetCounter(), index, true);
             IPAqualQuintessence::Allowances candidate;
             return candidate.Freeze(_aqualRoster) &&
-                candidate.CanDouse(player->GetGUID().GetCounter(), index, true);
+                (eternal ? candidate.CanEternalDouse(index, true) :
+                    candidate.CanDouse(player->GetGUID().GetCounter(), index, true));
         }
 
         unsigned RemainingAqualUses(Player const* player) const
@@ -633,14 +636,15 @@ public:
             return _aqual.Remaining(player->GetGUID().GetCounter());
         }
 
-        bool CommitDouse(Player* player, GameObject* go)
+        bool CommitDouse(Player* player, GameObject* go, bool eternal)
         {
-            if (!CanDouse(player, go))
+            if (!CanDouse(player, go, eternal))
                 return false;
             unsigned const index = RuneIndex(go->GetEntry());
             if (!_aqual.Frozen() && !_aqual.Freeze(_aqualRoster))
                 return false;
-            if (!_aqual.RecordSuccessfulDouse(player->GetGUID().GetCounter(), index, true))
+            if (!(eternal ? _aqual.RecordEternalDouse(index, true) :
+                _aqual.RecordSuccessfulDouse(player->GetGUID().GetCounter(), index, true)))
                 return false;
             _runeStatus[go->GetEntry()] = true;
             go->SetFlag(GAMEOBJECT_FLAGS, GO_FLAG_NOT_SELECTABLE);
@@ -651,9 +655,10 @@ public:
                 circle->DespawnOrUnsummon();
             _circlesGUIDs[linkedBossObjData[index].bossId].Clear();
             SaveToDB();
-            ChatHandler(player->GetSession()).PSendSysMessage(
-                "Aqual Quintessence: {} allocated charges remaining for this raid.",
-                _aqual.Remaining(player->GetGUID().GetCounter()));
+            if (!eternal)
+                ChatHandler(player->GetSession()).PSendSysMessage(
+                    "Aqual Quintessence: {} allocated charges remaining for this raid.",
+                    _aqual.Remaining(player->GetGUID().GetCounter()));
             DoAction(ACTION_CHECK_RUNES);
             return true;
         }
@@ -679,7 +684,7 @@ public:
                 data << "AQ2 3 ";
                 return;
             }
-            data << "AQ2 " << (frozen ? 2 : 1) << ' '
+            data << (_aqual.EternalUses() ? "AQ3 " : "AQ2 ") << (frozen ? 2 : 1) << ' '
                 << Acore::Encoding::Base64::Encode(bytes) << ' ';
         }
 
@@ -695,7 +700,7 @@ public:
                 return;
             }
             unsigned mode = 0;
-            if (tag != "AQ2" || !(data >> mode))
+            if ((tag != "AQ2" && tag != "AQ3") || !(data >> mode) || (tag == "AQ3" && mode != 2))
             {
                 _aqualInvalid = true;
                 return;
@@ -714,7 +719,7 @@ public:
                 return;
             auto const bytes = Acore::Encoding::Base64::Decode(encoded);
             if (!bytes || Acore::Encoding::Base64::Encode(*bytes) != encoded ||
-                !IPAqualQuintessence::DecodeSave(*bytes, mode == 2, _aqualRoster, _aqual))
+                !IPAqualQuintessence::DecodeSave(*bytes, mode == 2, _aqualRoster, _aqual, tag == "AQ3"))
                 return;
             for (unsigned i = 0; i < MAX_MC_LINKED_BOSS_OBJ; ++i)
                 if ((_aqual.RuneMask() & (1u << i)) && GetBossState(linkedBossObjData[i].bossId) != DONE)
@@ -783,9 +788,11 @@ class spell_ip_aqual_quintessence : public SpellScript
         Player* player = GetCaster()->ToPlayer();
         if (GetSpell()->GetSpellInfo()->Speed != 0.0f || GetSpell()->GetSpellInfo()->IsChanneled())
             return SPELL_FAILED_BAD_TARGETS;
-        if (!ValidQuintessence(player, GetCastItem()) || !mc->CanDouse(player, go))
+        Item* item = GetCastItem();
+        bool const eternal = item && item->GetEntry() == 22754;
+        if (!ValidQuintessence(player, item) || !mc->CanDouse(player, go, eternal))
         {
-            if (player && player->GetSession())
+            if (!eternal && player && player->GetSession())
                 ChatHandler(player->GetSession()).SendSysMessage(
                     "You have no allocated Aqual Quintessence charges available for this rune in this raid.");
             return SPELL_FAILED_DONT_REPORT;
@@ -815,9 +822,11 @@ class spell_ip_aqual_quintessence : public SpellScript
             return;
         PreventHitDefaultEffect(index);
         Player* player = GetCaster()->ToPlayer();
-        if (!ValidQuintessence(player, GetCastItem()) || !mc->CanDouse(player, go))
+        Item* item = GetCastItem();
+        bool const eternal = item && item->GetEntry() == 22754;
+        if (!ValidQuintessence(player, item) || !mc->CanDouse(player, go, eternal))
             return;
-        ScopedAqualEffect scope(player, go);
+        ScopedAqualEffect scope(player, go, eternal);
         // Reuse native lock validation and native gossip dispatch.
         GetSpell()->EffectOpenLock(index);
         // Only a committed final use restores the ordinary native decrement.
@@ -855,7 +864,7 @@ public:
                 activeAqualEffect->player != player || activeAqualEffect->rune != go)
                 return true;
             activeAqualEffect->consumed = true;
-            if (!mc->CommitDouse(player, go))
+            if (!mc->CommitDouse(player, go, activeAqualEffect->eternal))
                 return true;
             activeAqualEffect->completed = true;
             if (player->GetSpellCooldownDelay(SPELL_AQUAL_QUINTESSENCE))
