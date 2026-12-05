@@ -29,6 +29,17 @@
 #include "molten_core.h"
 
 #include "ProgressionSystem.h"
+#include "AqualQuintessenceSave.h"
+#include "Base64.h"
+#include "Chat.h"
+#include "Group.h"
+#include "Item.h"
+#include "Player.h"
+#include "Spell.h"
+#include "SpellScript.h"
+#include "SpellScriptLoader.h"
+#include "WorldSession.h"
+#include <sstream>
 
 MinionData const minionData[] =
         {
@@ -61,6 +72,55 @@ MCBossObject const linkedBossObjData[MAX_MC_LINKED_BOSS_OBJ]=
         };
 
 constexpr uint8 SAY_SPAWN = 1;
+constexpr uint32 SPELL_AQUAL_QUINTESSENCE = 21358;
+
+namespace
+{
+    bool AqualEnabled()
+    {
+        return sConfigMgr->GetOption<bool>("IP.AqualQuintessence.Enable", false) &&
+            sConfigMgr->GetOption<int>("IndividualProgression.MoltenCore.ManualRuneHandling", 1) == 1;
+    }
+
+    bool RealParticipant(Player const* player)
+    {
+        return player && player->GetSession() && !player->GetSession()->IsHeadless();
+    }
+
+    unsigned RuneIndex(uint32 entry)
+    {
+        for (unsigned i = 0; i < MAX_MC_LINKED_BOSS_OBJ; ++i)
+            if (linkedBossObjData[i].runeId == entry)
+                return i;
+        return MAX_MC_LINKED_BOSS_OBJ;
+    }
+
+    // Scope is held only during the native Open Lock effect, never across
+    // casts, map ticks or delayed callbacks. A direct click has no permit.
+    struct AqualEffectPermit
+    {
+        Player* player;
+        GameObject* rune;
+        bool consumed = false;
+        bool completed = false;
+    };
+    thread_local AqualEffectPermit* activeAqualEffect = nullptr;
+
+    struct ScopedAqualEffect
+    {
+        AqualEffectPermit permit;
+        AqualEffectPermit* previous;
+        ScopedAqualEffect(Player* player, GameObject* rune)
+            : permit{player, rune, false}, previous(activeAqualEffect)
+        {
+            activeAqualEffect = &permit;
+        }
+        ~ScopedAqualEffect() { activeAqualEffect = previous; }
+        ScopedAqualEffect(ScopedAqualEffect const&) = delete;
+        ScopedAqualEffect& operator=(ScopedAqualEffect const&) = delete;
+    };
+}
+
 
 class instance_molten_core_60_1_A : public InstanceMapScript
 {
@@ -75,8 +135,10 @@ public:
             LoadMinionData(minionData);
         }
 
-        void OnPlayerEnter(Player* /*player*/) override
+        void OnPlayerEnter(Player* player) override
         {
+            if (UsesAqualAllowances() && !_aqual.Frozen() && ObserveRaid(player))
+                SaveToDB();
             if (CheckMajordomoExecutus())
             {
                 SummonMajordomoExecutus();
@@ -170,7 +232,9 @@ public:
                             continue;
                         }
 
-                        if (GetBossState(linkedBossObjData[i].bossId) == DONE)
+                        if (UsesAqualAllowances()
+                            ? (_aqual.RuneMask() & (1u << i)) != 0
+                            : GetBossState(linkedBossObjData[i].bossId) == DONE)
                         {
                             go->DespawnOrUnsummon();
                         }
@@ -194,6 +258,19 @@ public:
                     {
                         if (linkedBossObjData[i].runeId != go->GetEntry())
                         {
+                            continue;
+                        }
+
+                        if (UsesAqualAllowances())
+                        {
+                            bool const doused = (_aqual.RuneMask() & (1u << i)) != 0;
+                            bool const defeated = GetBossState(linkedBossObjData[i].bossId) == DONE;
+                            _runesGUIDs[linkedBossObjData[i].bossId] = go->GetGUID();
+                            _runeStatus[go->GetEntry()] = doused;
+                            if (defeated)
+                                go->SetGoState(GO_STATE_ACTIVE);
+                            go->ApplyModFlag(GAMEOBJECT_FLAGS, GO_FLAG_NOT_SELECTABLE,
+                                !defeated || doused || _aqualInvalid);
                             continue;
                         }
 
@@ -316,6 +393,31 @@ public:
                         break;
                 }
             }
+            // Capture participants before a successful rune can freeze the roster.
+            if (UsesAqualAllowances() && state == DONE && bossId < DATA_MAJORDOMO_EXECUTUS)
+            {
+                if (!_aqual.Frozen())
+                {
+                    bool changed = false;
+                    for (auto const& member : instance->GetPlayers())
+                        changed = ObserveRaid(member.GetSource()) || changed;
+                    if (changed)
+                        SaveToDB();
+                }
+                for (unsigned i = 0; i < MAX_MC_LINKED_BOSS_OBJ; ++i)
+                {
+                    if (linkedBossObjData[i].bossId != bossId)
+                        continue;
+                    if (GameObject* rune = instance->GetGameObject(_runesGUIDs[bossId]))
+                    {
+                        rune->SetGoState(GO_STATE_ACTIVE);
+                        rune->ApplyModFlag(GAMEOBJECT_FLAGS, GO_FLAG_NOT_SELECTABLE,
+                            _aqualInvalid || (_aqual.RuneMask() & (1u << i)) != 0);
+                    }
+                    break;
+                }
+                return true;
+            }
             // Perform needed checks for Majordomu
             if (bossId < DATA_MAJORDOMO_EXECUTUS && state == DONE)
             {
@@ -360,7 +462,7 @@ public:
 
         void SetData(uint32 index, uint32 data) override
         {
-            if (index == DATA_RUNE_STATUS)
+            if (index == DATA_RUNE_STATUS && !UsesAqualAllowances())
             {
                 _runeStatus[data] = true;
             }
@@ -453,6 +555,8 @@ public:
 
         bool CheckFirelordRunes() const
         {
+            if (UsesAqualAllowances())
+                return !_aqualInvalid && _aqual.RuneMask() == ((1u << MAX_MC_LINKED_BOSS_OBJ) - 1);
             for (auto const& status : _runeStatus)
             {
                 if (!status.second)
@@ -465,7 +569,164 @@ public:
         }
 
 
+        bool UsesAqualAllowances() const
+        {
+            return AqualEnabled() && !_aqualLegacy;
+        }
+
+        bool ObserveRaid(Player* player)
+        {
+            if (_aqual.Frozen() || _aqualInvalid || !RealParticipant(player))
+                return false;
+            bool changed = false;
+            auto observe = [&](Player const* member)
+            {
+                if (!RealParticipant(member))
+                    return;
+                auto id = member->GetGUID().GetCounter();
+                if (std::find(_aqualRoster.begin(), _aqualRoster.end(), id) != _aqualRoster.end())
+                    return;
+                if (_aqualRoster.size() >= IPAqualQuintessence::MaxRaidMembers)
+                {
+                    // A changed roster must never silently enlarge the budget.
+                    _aqualInvalid = true;
+                    changed = true;
+                    return;
+                }
+                _aqualRoster.push_back(id);
+                changed = true;
+            };
+            observe(player);
+            if (Group* group = player->GetGroup())
+                for (GroupReference* member = group->GetFirstMember(); member; member = member->next())
+                    observe(member->GetSource());
+            return changed;
+        }
+
+        bool CanDouse(Player* player, GameObject* go)
+        {
+            if (!UsesAqualAllowances() || _aqualInvalid || !RealParticipant(player) ||
+                !go || player->GetMap() != instance || go->GetMap() != instance ||
+                !player->IsAlive() || !go->isSpawned() ||
+                go->HasFlag(GAMEOBJECT_FLAGS, GO_FLAG_NOT_SELECTABLE))
+                return false;
+            unsigned const index = RuneIndex(go->GetEntry());
+            if (index >= MAX_MC_LINKED_BOSS_OBJ ||
+                GetBossState(linkedBossObjData[index].bossId) != DONE)
+                return false;
+            auto const tracked = _runesGUIDs.find(linkedBossObjData[index].bossId);
+            if (tracked == _runesGUIDs.end() || tracked->second != go->GetGUID())
+                return false;
+            if (ObserveRaid(player))
+                SaveToDB();
+            if (_aqualInvalid)
+                return false;
+            if (_aqual.Frozen())
+                return _aqual.CanDouse(player->GetGUID().GetCounter(), index, true);
+            IPAqualQuintessence::Allowances candidate;
+            return candidate.Freeze(_aqualRoster) &&
+                candidate.CanDouse(player->GetGUID().GetCounter(), index, true);
+        }
+
+        unsigned RemainingAqualUses(Player const* player) const
+        {
+            return _aqual.Remaining(player->GetGUID().GetCounter());
+        }
+
+        bool CommitDouse(Player* player, GameObject* go)
+        {
+            if (!CanDouse(player, go))
+                return false;
+            unsigned const index = RuneIndex(go->GetEntry());
+            if (!_aqual.Frozen() && !_aqual.Freeze(_aqualRoster))
+                return false;
+            if (!_aqual.RecordSuccessfulDouse(player->GetGUID().GetCounter(), index, true))
+                return false;
+            _runeStatus[go->GetEntry()] = true;
+            go->SetFlag(GAMEOBJECT_FLAGS, GO_FLAG_NOT_SELECTABLE);
+            GameObject* circle = go->GetLinkedTrap();
+            if (!circle)
+                circle = instance->GetGameObject(_circlesGUIDs[linkedBossObjData[index].bossId]);
+            if (circle)
+                circle->DespawnOrUnsummon();
+            _circlesGUIDs[linkedBossObjData[index].bossId].Clear();
+            SaveToDB();
+            ChatHandler(player->GetSession()).PSendSysMessage(
+                "Aqual Quintessence: {} allocated charges remaining for this raid.",
+                _aqual.Remaining(player->GetGUID().GetCounter()));
+            DoAction(ACTION_CHECK_RUNES);
+            return true;
+        }
+
+        void WriteSaveDataMore(std::ostringstream& data) override
+        {
+            // Disabled or previously progressed lockouts keep legacy handling.
+            if (!AqualEnabled() || _aqualLegacy)
+            {
+                data << "AQ2 0 ";
+                return;
+            }
+            if (_aqualInvalid)
+            {
+                data << "AQ2 3 ";
+                return;
+            }
+            bool const frozen = _aqual.Frozen();
+            auto const bytes = frozen ? IPAqualQuintessence::EncodeFrozen(_aqual)
+                : IPAqualQuintessence::EncodeObserved(_aqualRoster);
+            if (bytes.empty())
+            {
+                data << "AQ2 3 ";
+                return;
+            }
+            data << "AQ2 " << (frozen ? 2 : 1) << ' '
+                << Acore::Encoding::Base64::Encode(bytes) << ' ';
+        }
+
+        void ReadSaveDataMore(std::istringstream& data) override
+        {
+            std::string tag;
+            if (!(data >> tag))
+            {
+                // Pre-feature progressed lockouts cannot reconstruct old douses.
+                for (unsigned i = 0; i < MAX_ENCOUNTER; ++i)
+                    if (GetBossState(i) == DONE)
+                        _aqualLegacy = true;
+                return;
+            }
+            unsigned mode = 0;
+            if (tag != "AQ2" || !(data >> mode))
+            {
+                _aqualInvalid = true;
+                return;
+            }
+            if (mode == 0)
+            {
+                _aqualLegacy = true;
+                return;
+            }
+            _aqualInvalid = true;
+            if (mode != 1 && mode != 2)
+                return;
+            std::string encoded, extra;
+            if (!(data >> encoded) || encoded.size() >
+                4 * ((IPAqualQuintessence::MaxSavePayload + 2) / 3) || (data >> extra))
+                return;
+            auto const bytes = Acore::Encoding::Base64::Decode(encoded);
+            if (!bytes || Acore::Encoding::Base64::Encode(*bytes) != encoded ||
+                !IPAqualQuintessence::DecodeSave(*bytes, mode == 2, _aqualRoster, _aqual))
+                return;
+            for (unsigned i = 0; i < MAX_MC_LINKED_BOSS_OBJ; ++i)
+                if ((_aqual.RuneMask() & (1u << i)) && GetBossState(linkedBossObjData[i].bossId) != DONE)
+                    return;
+            _aqualInvalid = false;
+        }
+
     private:
+        IPAqualQuintessence::Allowances _aqual;
+        std::vector<IPAqualQuintessence::CharacterId> _aqualRoster;
+        bool _aqualLegacy = false;
+        bool _aqualInvalid = false;
         std::unordered_map<uint32 /*bossid*/, ObjectGuid /*circleGUID*/> _circlesGUIDs;
         std::unordered_map<uint32/*bossid*/, ObjectGuid/*runeGUID*/> _runesGUIDs;
         std::unordered_map<uint32 /*bossid*/, bool /*status*/> _runeStatus;
@@ -491,7 +752,90 @@ public:
     }
 };
 
-constexpr uint32 SPELL_AQUAL_QUINTESSENCE = 21358;
+namespace
+{
+    using AqualInstance = instance_molten_core_60_1_A::instance_molten_core_InstanceMapScript;
+
+    AqualInstance* GetAqualInstance(GameObject* go)
+    {
+        return go && go->GetMapId() == 409
+            ? dynamic_cast<AqualInstance*>(go->GetInstanceScript()) : nullptr;
+    }
+
+    bool ValidQuintessence(Player* player, Item* item)
+    {
+        return RealParticipant(player) && item && item->GetOwnerGUID() == player->GetGUID() &&
+            (item->GetEntry() == 17333 || item->GetEntry() == 22754) &&
+            player->HasItemCount(item->GetEntry(), 1, false);
+    }
+}
+
+class spell_ip_aqual_quintessence : public SpellScript
+{
+    PrepareSpellScript(spell_ip_aqual_quintessence);
+
+    SpellCastResult CheckCast()
+    {
+        GameObject* go = GetExplTargetGObj();
+        AqualInstance* mc = GetAqualInstance(go);
+        if (!mc || !mc->UsesAqualAllowances() || RuneIndex(go->GetEntry()) >= MAX_MC_LINKED_BOSS_OBJ)
+            return SPELL_CAST_OK;
+        Player* player = GetCaster()->ToPlayer();
+        if (GetSpell()->GetSpellInfo()->Speed != 0.0f || GetSpell()->GetSpellInfo()->IsChanneled())
+            return SPELL_FAILED_BAD_TARGETS;
+        if (!ValidQuintessence(player, GetCastItem()) || !mc->CanDouse(player, go))
+        {
+            if (player && player->GetSession())
+                ChatHandler(player->GetSession()).SendSysMessage(
+                    "You have no allocated Aqual Quintessence charges available for this rune in this raid.");
+            return SPELL_FAILED_DONT_REPORT;
+        }
+        return SPELL_CAST_OK;
+    }
+
+    void PreserveVialUntilSuccessfulFinalUse()
+    {
+        GameObject* go = GetExplTargetGObj();
+        AqualInstance* mc = GetAqualInstance(go);
+        Player* player = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+        Item* item = GetCastItem();
+        if (mc && mc->UsesAqualAllowances() && RuneIndex(go->GetEntry()) < MAX_MC_LINKED_BOSS_OBJ &&
+            ValidQuintessence(player, item) &&
+            IPAqualQuintessence::PreservePhysicalCharge(true, item->GetEntry(),
+                GetSpell()->GetSpellInfo()->Speed == 0.0f && !GetSpell()->GetSpellInfo()->IsChanneled(),
+                false, 0))
+            GetSpell()->SetCastItemConsumptionSuppressed(true);
+    }
+
+    void HandleOpenLock(SpellEffIndex index)
+    {
+        GameObject* go = GetHitGObj();
+        AqualInstance* mc = GetAqualInstance(go);
+        if (!mc || !mc->UsesAqualAllowances() || RuneIndex(go->GetEntry()) >= MAX_MC_LINKED_BOSS_OBJ)
+            return;
+        PreventHitDefaultEffect(index);
+        Player* player = GetCaster()->ToPlayer();
+        if (!ValidQuintessence(player, GetCastItem()) || !mc->CanDouse(player, go))
+            return;
+        ScopedAqualEffect scope(player, go);
+        // Reuse native lock validation and native gossip dispatch.
+        GetSpell()->EffectOpenLock(index);
+        // Only a committed final use restores the ordinary native decrement.
+        // Eternal Quintessence is not affected by this physical-item override.
+        if (scope.permit.completed && GetCastItem() && GetCastItem()->GetEntry() == 17333)
+            GetSpell()->SetCastItemConsumptionSuppressed(
+                IPAqualQuintessence::PreservePhysicalCharge(true, GetCastItem()->GetEntry(),
+                    true, true, mc->RemainingAqualUses(player)));
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(spell_ip_aqual_quintessence::CheckCast);
+        OnCast += SpellCastFn(spell_ip_aqual_quintessence::PreserveVialUntilSuccessfulFinalUse);
+        OnEffectHitTarget += SpellEffectFn(spell_ip_aqual_quintessence::HandleOpenLock,
+            EFFECT_ALL, SPELL_EFFECT_OPEN_LOCK);
+    }
+};
 
 class go_firelord_rune : public GameObjectScript
 {
@@ -500,6 +844,27 @@ public:
 
     bool OnGossipHello(Player* player, GameObject* go) override
     {
+        AqualInstance* mc = GetAqualInstance(go);
+        // A wrong instance-script binding must not fall through to a free
+        // douse while this feature is configured on.
+        if (AqualEnabled() && go->GetMapId() == 409 && !mc)
+            return true;
+        if (mc && mc->UsesAqualAllowances())
+        {
+            if (!activeAqualEffect || activeAqualEffect->consumed ||
+                activeAqualEffect->player != player || activeAqualEffect->rune != go)
+                return true;
+            activeAqualEffect->consumed = true;
+            if (!mc->CommitDouse(player, go))
+                return true;
+            activeAqualEffect->completed = true;
+            if (player->GetSpellCooldownDelay(SPELL_AQUAL_QUINTESSENCE))
+            {
+                int32 cooldownredux = sConfigMgr->GetOption<int>("IndividualProgression.MoltenCore.AqualEssenceCooldownReduction", 0);
+                player->ModifySpellCooldown(SPELL_AQUAL_QUINTESSENCE, -(cooldownredux * MINUTE * IN_MILLISECONDS));
+            }
+            return true;
+        }
         go->SetFlag(GAMEOBJECT_FLAGS, GO_FLAG_NOT_SELECTABLE);
 
         if (GameObject* circle = go->GetLinkedTrap())
@@ -527,4 +892,5 @@ void AddSC_instance_molten_core_60_1_A()
 {
     new instance_molten_core_60_1_A();
     new go_firelord_rune();
+    RegisterSpellScript(spell_ip_aqual_quintessence);
 }
