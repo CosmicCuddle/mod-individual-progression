@@ -13,6 +13,15 @@ namespace IPAqualQuintessence
     constexpr unsigned MaxRaidMembers = 40;
     using CharacterId = std::uint32_t;
 
+    // A managed, immediate Aqual cast preserves the original vial unless
+    // this cast successfully spent the player's final logical allowance.
+    // Eternal and unmanaged casts retain their normal physical semantics.
+    constexpr bool PreservePhysicalCharge(bool managed, std::uint32_t item,
+        bool immediate, bool completed, unsigned remaining)
+    {
+        return managed && item == 17333 && immediate && (!completed || remaining != 0);
+    }
+
     struct Share
     {
         CharacterId character = 0;
