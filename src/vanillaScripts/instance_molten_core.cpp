@@ -833,8 +833,10 @@ class spell_ip_aqual_quintessence : public SpellScript
         Player* player = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
         Item* item = GetCastItem();
         if (mc && mc->UsesAqualAllowances() && RuneIndex(go->GetEntry()) < MAX_MC_LINKED_BOSS_OBJ &&
-            ValidQuintessence(player, item) && item->GetEntry() == 17333 &&
-            GetSpell()->GetSpellInfo()->Speed == 0.0f && !GetSpell()->GetSpellInfo()->IsChanneled())
+            ValidQuintessence(player, item) &&
+            IPAqualQuintessence::PreservePhysicalCharge(true, item->GetEntry(),
+                GetSpell()->GetSpellInfo()->Speed == 0.0f && !GetSpell()->GetSpellInfo()->IsChanneled(),
+                false, 0))
             GetSpell()->SetCastItemConsumptionSuppressed(true);
     }
 
@@ -853,9 +855,10 @@ class spell_ip_aqual_quintessence : public SpellScript
         GetSpell()->EffectOpenLock(index);
         // Only a committed final use restores the ordinary native decrement.
         // Eternal Quintessence is not affected by this physical-item override.
-        if (scope.permit.completed && GetCastItem() && GetCastItem()->GetEntry() == 17333 &&
-            mc->RemainingAqualUses(player) == 0)
-            GetSpell()->SetCastItemConsumptionSuppressed(false);
+        if (scope.permit.completed && GetCastItem() && GetCastItem()->GetEntry() == 17333)
+            GetSpell()->SetCastItemConsumptionSuppressed(
+                IPAqualQuintessence::PreservePhysicalCharge(true, GetCastItem()->GetEntry(),
+                    true, true, mc->RemainingAqualUses(player)));
     }
 
     void Register() override
