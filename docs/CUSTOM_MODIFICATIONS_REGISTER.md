@@ -1309,3 +1309,17 @@ Focused native tests require every completeness family independently, exercise t
 
   Hosted CI is milestone-only. No Worldserver link or gameplay test.
 - **Live status/approval/rollback:** NOT MERGED, NOT DEPLOYED, OFF by default; owner approval required. Rollback: keep the option `0`, or close the DRAFT; no host, DB, config or client was touched.
+
+
+## Dynamic Aqual Quintessence — Molten Core (development, not deployed)
+
+| Field | Record |
+| --- | --- |
+| Owner / decision | CosmicCuddle; 5 December 2026 request, shared workload [#52](https://github.com/CosmicCuddle/Naxxramas-Server-Coordination/issues/52#issuecomment-7441911557). |
+| Intended behavior | Seven logical uses across real raid participants, headless Playerbots excluded, own item required, no item stacking bypass, no allocation reset on removal/rejoin; successful distinct rune douses only. |
+| Owning component | IP `src/vanillaScripts/instance_molten_core.cpp` and `AqualQuintessencePolicy.h`; config distribution file; one world spell-script binding SQL update; existing instance data extension. |
+| Source / status | [Draft #196](https://github.com/CosmicCuddle/mod-individual-progression/pull/196); native draft through 22317992061898ae655868d34a9b6266442ce0bf; baseline fa8609ba; not compiled or deployed. |
+| Dependencies | Core c748fe78 SpellScript Open Lock effect and native save extensions; player headless session flag; existing seven physical item charges remain untouched. |
+| Known risks / decisions | Fixed roster at first successful douse, observing connected real group members at entry/boss completion/use; unknown offline participants and later entrants not fully resolved. Shared Aqual/Eternal pool and ascending GUID ordering are draft choices; no new late-join allocation. Legacy progressed saves retain old behavior. Existing async instance save does not establish crash durability. Native DBC/effect and active IP instance binding must be verified. |
+| Tests | Prior reported 22,580 standalone policy checks; 12 source anchor checks on initial native draft. Native compile, actual spell use, bot detection, restart, lockout reset, config toggle and Majordomo gameplay pending. |
+| Rollback | Default OFF; enable on a fresh lockout only after acceptance. Disable during stopped-server config update. No physical charge changes, new tables or production SQL applied. If reverting code, preserve instance backups and remove only the new spell binding; do not remove other bindings. |
