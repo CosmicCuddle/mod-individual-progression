@@ -57,6 +57,41 @@ bool IndividualProgression::isBeforeProgression(Player* player, ProgressionState
     return sIndividualProgression->GetEffectiveProgression(player) < state;
 }
 
+#if defined(COSMIC_PB59_AUTOGEAR_PROGRESSION_API) && COSMIC_PB59_AUTOGEAR_PROGRESSION_API == 1
+bool IndividualProgression::TryReadPB59AutoGearProgression(Player* player, uint8& raw, uint8& effective)
+{
+    // The world-thread caller has revalidated the command owner.
+    raw = effective = 0;
+    if (!enabled || !player || !player->IsInWorld() || player->IsBeingTeleported() || player->GetLevel() > 60)
+        return false;
+
+    WorldSession const* session = player->GetSession();
+    if (!session || session->GetPlayer() != player || session->IsHeadless() ||
+        session->IsLoggingOut() || session->PlayerLogout())
+        return false;
+
+    {
+        // A cache miss cannot qualify the sender or trigger an account lookup here.
+        std::shared_lock<std::shared_mutex> lock(_accountMatchLock);
+        auto const match = _accountMatchCache.find(session->GetAccountId());
+        if (match == _accountMatchCache.end() || match->second.excluded || match->second.bot || match->second.gm)
+            return false;
+    }
+
+    uint8 const stage = GetPlayerProgressionFromQuests(player);
+    if (stage > PROGRESSION_NAXX40 || (progressionLimit && stage > progressionLimit))
+        return false;
+
+    uint8 const access = GetEffectiveProgression(player);
+    if (access != stage)
+        return false;
+
+    raw = stage;
+    effective = access;
+    return true;
+}
+#endif
+
 void IndividualProgression::UpdateProgressionState(Player* player, ProgressionState newState) const
 {
     if (!enabled || !newState || !player || !player->IsInWorld())
