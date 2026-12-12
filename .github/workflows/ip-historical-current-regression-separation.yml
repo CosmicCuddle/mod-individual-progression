@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/ip-historical-current-regression-separation.yml
       - docs/IP_HISTORICAL_CURRENT_REGRESSION_2026-11-12.md
+      - tests/ip_historical_guard_replay.py
   workflow_dispatch:
 permissions:
   contents: read
@@ -98,10 +99,12 @@ jobs:
           git diff --exit-code "$baseline" HEAD -- src/IndividualProgression.cpp src/IndividualProgression.h src/IndividualProgressionPlayer.cpp src/IndividualProgressionSpells.cpp src/cs_individualProgression.cpp src/IndividualProgressionExpansion.cpp src/IndividualProgressionExpansionPolicy.h src/IndividualProgressionGroupPolicy.h src/IndividualProgressionF14LoginPolicy.h src/IndividualProgressionReceiptPolicy.h src/IndividualProgression_loader.cpp conf data optional sql
           echo 'Protected current gameplay source identical to IP142; not proof historical design is unchanged since IP19/23/32.'
       - name: Execute current source and native policy regressions without modifying historical tests
+        # Runs even when the protected diff above fails, so semantic checks stay independent.
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
-          for test in test_ip_combined_offline_leader_guard.py test_ip_f14_group_floor_source.py test_ip_paid_tbc_disabled_progression_sale.py test_ip_f14_stage8_invalid_cap_native.py test_ip_f14_raw_stage_equivalence_native.py test_ip_f14_cached_account_reader_native.py test_ip_f14_core6_positive_rndbot_adapter_source.py; do
+          for test in test_ip_combined_offline_leader_guard.py test_ip_f14_group_floor_source.py test_ip_paid_tbc_disabled_progression_sale.py test_ip_f14_stage8_invalid_cap_native.py test_ip_f14_raw_stage_equivalence_native.py test_ip_f14_cached_account_reader_native.py; do
             test -f "tests/$test"
             python3 -B -m unittest discover -s tests -p "$test" -v
           done
@@ -116,3 +119,22 @@ jobs:
             done
           done
           echo 'Current semantic checks and exact current baseline preservation only; historical workflow failures remain visible; no full native link or gameplay.'
+      - name: "Current-tree run of the unchanged core6 guard (stale assertions visible)"
+        # The same unchanged files on the current tree. Their stale historical
+        # assertions stay visible here (no waiver); their still-current
+        # methods keep checking current source. Runs even if a step above fails.
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          rc=0
+          python3 -B -m unittest discover -s tests -p 'test_ip_f14_core6_positive_rndbot_adapter_source.py' -v || rc=1
+          exit $rc
+      - name: "Replay core6 guard on its exact reviewed commit"
+        # Unchanged historical guard, run on the exact commit where the whole file
+        # passes, after proving the module equals the current file.
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tests/ip_historical_guard_replay.py test_ip_f14_core6_positive_rndbot_adapter_source.py

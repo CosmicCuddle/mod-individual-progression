@@ -8,6 +8,7 @@ on:
       - 'tests/paid_receipt_full_slot_model.cpp'
       - 'tests/test_ip_paid_expansion_source.py'
       - '.github/workflows/ip-paid-purchase-all-eight-receipt-20261103.yml'
+      - 'tests/ip_historical_guard_replay.py'
   push:
     paths:
       - 'src/IndividualProgressionExpansion.cpp'
@@ -35,9 +36,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: "Replay paid-expansion guard on its exact reviewed commit"
+        # Unchanged historical guard, run on the exact commit where the whole file
+        # passes, after proving the module equals the current file.
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tests/ip_historical_guard_replay.py test_ip_paid_expansion_source.py
       - name: Verify production PurchaseExpansion always writes all eight slots
+        # Current tree, unchanged file: stale historical assertions stay visible.
+        if: ${{ !cancelled() }}
         run: python3 -B -m unittest discover -s tests -p test_ip_paid_expansion_source.py
       - name: Compile unchanged v1 receipt policy with Core vector-size model
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail

@@ -19,6 +19,7 @@ on:
       - tests/check_hunter_autocast_source.py
       - tests/check_group_expansion_source.py
       - tests/group_expansion_policy.cpp
+      - tests/ip_historical_guard_replay.py
   workflow_dispatch:
 
 permissions:
@@ -80,15 +81,23 @@ jobs:
           test "$(git rev-parse HEAD:src/IndividualProgressionSpells.cpp)" = 6ee93e1174b5aef6c5d61c9ea31526506c9d08da
           test -z "$(git diff --name-only "$BASE" HEAD -- data optional sql)"
           echo 'PASS: nine reviewed paths; Hunter, GM command, group policy and SQL/data unchanged vs #16'
-      - name: "Run new integration test and every inherited PR 16 regression check"
+      - name: "Replay C3 partial-login guard on its exact reviewed commit"
+        # Unchanged historical guard, run on the exact commit where the whole file
+        # passes, after proving the module equals the current file.
         shell: bash
         run: |
           set -euo pipefail
-          python3 -B -m unittest discover -s tests -p 'test_ip_combined_c3_f14_partial_login.py' -v
+          python3 -B tests/ip_historical_guard_replay.py test_ip_combined_c3_f14_partial_login.py
+      - name: "Run every inherited PR 16 regression check"
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
           python3 -B -m unittest discover -s tests -p 'test_ip_combined_offline_leader_guard.py' -v
           python3 -B tests/check_hunter_autocast_source.py
           python3 -B tests/check_group_expansion_source.py
       - name: Recheck original pure expansion policy under C++17 and C++20
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
@@ -97,6 +106,17 @@ jobs:
               tests/group_expansion_policy.cpp -o "/tmp/group-$std"
             "/tmp/group-$std"
           done
+      - name: "Current-tree run of the unchanged C3 guard (stale assertions visible)"
+        # The same unchanged files on the current tree. Their stale historical
+        # assertions stay visible here (no waiver); their still-current
+        # methods keep checking current source. Runs even if a step above fails.
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          rc=0
+          python3 -B -m unittest discover -s tests -p 'test_ip_combined_c3_f14_partial_login.py' -v || rc=1
+          exit $rc
       - name: Source-only safety declaration
         run: |
           echo 'Source/model tests only. Synthetic matrix cases are not gameplay evidence.'
