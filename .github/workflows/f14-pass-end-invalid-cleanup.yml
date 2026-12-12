@@ -23,9 +23,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Verify exact IP166 liveness correction boundary
-        run: python3 tests/test_f14_pass_end_invalid_cleanup_source.py
+      - name: Verify exact IP166 liveness correction boundary (exact reviewed commit d3aea3c96120)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Historical review-scope guard, run unchanged on its exact reviewed commit.
+          # Current-code contracts run in f14-current-contracts.yml, and the steps
+          # below still run if this guard fails, so it cannot hide their results.
+          hist="$(mktemp -d)/reviewed"
+          git worktree add --detach "$hist" d3aea3c9612041b05ff7a669fa7906791b5ad7ae
+          python3 "$hist/tests/test_f14_pass_end_invalid_cleanup_source.py"
+          git worktree remove --force "$hist"
       - name: Compile and run current pass identity model in normal and NDEBUG
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
