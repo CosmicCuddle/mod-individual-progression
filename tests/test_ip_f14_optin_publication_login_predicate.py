@@ -57,6 +57,7 @@ struct IP {
     bool f14ExperimentalRndbotPlayerVisibility = false;
     bool f14ExperimentalAttackLifecycleRegistry = false;
     bool f14ProtectVerifiedRandomBotStageFloor = false;
+    bool f14RandomBotSocialIsolation = false;
     bool botAccount = true;
     int called = 0;
     bool verified = false;
