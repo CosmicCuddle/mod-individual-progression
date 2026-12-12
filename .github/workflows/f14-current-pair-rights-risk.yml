@@ -24,9 +24,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Verify exact fail-visible completeness scope
-        run: python3 tests/test_f14_current_pair_rights_risk_source.py
+      - name: Verify exact fail-visible completeness scope (exact reviewed commit aed05a92f262)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Historical review-scope guard, run unchanged on its exact reviewed commit.
+          # Current-code contracts run in f14-current-contracts.yml, and the steps
+          # below still run if this guard fails, so it cannot hide their results.
+          hist="$(mktemp -d)/reviewed"
+          git worktree add --detach "$hist" aed05a92f262362608f5d643c8570b504189aae0
+          python3 "$hist/tests/test_f14_current_pair_rights_risk_source.py"
+          git worktree remove --force "$hist"
       - name: Compile and execute current pair-rights completeness model
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail

@@ -20,5 +20,14 @@ jobs:
           repository: CosmicCuddle/azerothcore-wotlk
           ref: ee13e1edfdbccd56895f3adefc2b32df94ef19e9
           path: pinned-core
-      - name: Verify source-only change against actual pinned Core logout and dispatcher
-        run: python3 tests/test_f14_prelogout_epoch_source.py pinned-core
+      - name: Verify source-only change against actual pinned Core logout and dispatcher (exact reviewed commit 9af3dbb0ef9d)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Historical review-scope guard, run unchanged on its exact reviewed commit.
+          # Current-code contracts, including the pinned Core logout order, run in
+          # f14-current-contracts.yml independently of this guard.
+          hist="$(mktemp -d)/reviewed"
+          git worktree add --detach "$hist" 9af3dbb0ef9d15295d20dd77238ca901cbdd5e60
+          python3 "$hist/tests/test_f14_prelogout_epoch_source.py" "$PWD/pinned-core"
+          git worktree remove --force "$hist"

@@ -1,0 +1,106 @@
+name: F14 current contracts, departure behaviour and models (independent of historical replays)
+
+# Current-code checks for the F14 lifecycle observers. The historical
+# review-scope guards (tests/test_f14_*_source.py) replay unchanged on their
+# exact reviewed commits in their own workflows; nothing here depends on them,
+# so a historical failure cannot hide these results. Source and standalone
+# models only: F14 stays default OFF and no server, DB or config is touched.
+
+on:
+  pull_request:
+    paths:
+      - src/IndividualProgressionF14CurrentCoreLifecycle.cpp
+      - src/IndividualProgressionF14LifecycleScript.cpp
+      - src/IndividualProgressionF14CurrentCombatOwnership.h
+      - src/IndividualProgressionF14CurrentPairRightsRisk.h
+      - src/IndividualProgressionF14CurrentPassIdentity.h
+      - src/IndividualProgressionF14CurrentRightsRefresh.h
+      - src/IndividualProgressionF14CurrentViewerSession.h
+      - src/IndividualProgressionF14OwnedRestoreShards.h
+      - src/IndividualProgressionF14ReservationGate.h
+      - src/IndividualProgressionF14ViewerRestoreProtocol.h
+      - tests/test_f14_current_lifecycle_contracts.py
+      - tests/test_f14_departure_callback_behaviour.py
+      - tests/f14_departure_callback_harness.cpp
+      - tests/f14_pinned_core_logout_order_check.py
+      - tests/f14_current_contracts_controls.py
+      - tests/f14_current_pass_identity_test.cpp
+      - tests/f14_current_combat_ownership_test.cpp
+      - tests/f14_current_viewer_session_test.cpp
+      - tests/f14_departure_storage_bridge_test.cpp
+      - tests/f14_owned_restore_shards_test.cpp
+      - tests/f14_reservation_gate_test.cpp
+      - tests/f14_current_rights_refresh_test.cpp
+      - tests/f14_current_pair_rights_risk_test.cpp
+      - .github/workflows/f14-current-contracts.yml
+
+permissions:
+  contents: read
+
+jobs:
+  current-source-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Current-code contracts carried from the 14 historical guards
+        run: python3 -B -m unittest -v tests/test_f14_current_lifecycle_contracts.py
+
+  departure-callback-behaviour:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Real departure callbacks, g++/clang++, C++17/20, all macro variants
+        run: python3 -B -m unittest -v tests/test_f14_departure_callback_behaviour.py
+
+  regression-controls:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Every control edit is caught; behaviour-preserving rewrites pass
+        run: python3 -B tests/f14_current_contracts_controls.py
+
+  pinned-core-logout-order:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/azerothcore-wotlk
+          ref: ee13e1edfdbccd56895f3adefc2b32df94ef19e9
+          path: pinned-core
+          persist-credentials: false
+      - name: Logout hook order on the Core the pre-logout guard pins
+        run: python3 -B tests/f14_pinned_core_logout_order_check.py pinned-core
+
+  current-models:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+        standard: [c++17, c++20]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: All eight F14 lifecycle models and the default-OFF lifecycle TU
+        shell: bash
+        run: |
+          set -euo pipefail
+          for mode in normal ndebug; do
+            extra=()
+            if [ "$mode" = ndebug ]; then extra+=(-DNDEBUG); fi
+            for test in f14_current_pass_identity_test f14_current_combat_ownership_test f14_current_viewer_session_test f14_departure_storage_bridge_test f14_owned_restore_shards_test f14_reservation_gate_test f14_current_rights_refresh_test f14_current_pair_rights_risk_test; do
+              ${{ matrix.compiler }} -std=${{ matrix.standard }} -Wall -Wextra -Werror -pthread "${extra[@]}" -Isrc "tests/$test.cpp" -o "/tmp/$test"
+              "/tmp/$test"
+            done
+            ${{ matrix.compiler }} -std=${{ matrix.standard }} -Wall -Wextra -Werror "${extra[@]}" -c src/IndividualProgressionF14CurrentCoreLifecycle.cpp -o /tmp/f14-current-off.o
+          done
