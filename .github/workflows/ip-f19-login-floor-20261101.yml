@@ -29,6 +29,7 @@ on:
       - tests/test_ip_gm_self_audit_source.py
       - tests/expansion_purchase_policy.cpp
       - tests/ip_gm_command_access_policy.cpp
+      - tests/ip_historical_guard_replay.py
       # Current behaviour tests and every source file they read.
       - src/IndividualProgressionF14StageFloorPolicy.h
       - tests/test_ip_paid_expansion_behaviour.py
@@ -108,16 +109,21 @@ jobs:
               "/tmp/f19-$cxx-$std"
             done
           done
-      - name: F19, paid-expansion, GM and inherited regression checks
+      - name: "Replay F19, C3 and paid-expansion guards on their exact reviewed commits"
+        # Unchanged historical guard, run on the exact commit where the whole file
+        # passes, after proving the module equals the current file.
         shell: bash
         run: |
           set -euo pipefail
-          python3 -B -m unittest discover -s tests -p 'test_ip_f19_login_floor_source.py' -v
-          python3 -B -m unittest discover -s tests -p 'test_ip_combined_c3_f14_partial_login.py' -v
+          python3 -B tests/ip_historical_guard_replay.py test_ip_f19_login_floor_source.py test_ip_combined_c3_f14_partial_login.py test_ip_paid_expansion_source.py
+      - name: GM and inherited regression checks
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
           python3 -B -m unittest discover -s tests -p 'test_ip_combined_offline_leader_guard.py' -v
           python3 -B -m unittest discover -s tests -p 'test_ip_gm_command_null_safety.py' -v
           python3 -B -m unittest discover -s tests -p 'test_ip_gm_self_audit_source.py' -v
-          python3 -B -m unittest discover -s tests -p 'test_ip_paid_expansion_source.py' -v
           python3 -B tests/check_hunter_autocast_source.py
           python3 -B tests/check_group_expansion_source.py
           for std in c++17 c++20; do
@@ -132,6 +138,19 @@ jobs:
             g++ "-std=$std" -O2 -Wall -Wextra -Werror -pedantic tests/ip_gm_command_access_policy.cpp -o "/tmp/gm-access-$std"
             "/tmp/gm-access-$std"
           done
+      - name: "Current-tree run of the unchanged F19, C3 and paid-expansion guards (stale assertions visible)"
+        # The same unchanged files on the current tree. Their stale historical
+        # assertions stay visible here (no waiver); their still-current
+        # methods keep checking current source. Runs even if a step above fails.
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          rc=0
+          python3 -B -m unittest discover -s tests -p 'test_ip_f19_login_floor_source.py' -v || rc=1
+          python3 -B -m unittest discover -s tests -p 'test_ip_combined_c3_f14_partial_login.py' -v || rc=1
+          python3 -B -m unittest discover -s tests -p 'test_ip_paid_expansion_source.py' -v || rc=1
+          exit $rc
       - name: Source-only safety declaration
         run: |
           echo 'Source, policy and model tests only. Not gameplay evidence.'

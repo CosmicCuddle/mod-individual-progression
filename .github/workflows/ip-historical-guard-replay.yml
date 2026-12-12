@@ -1,0 +1,102 @@
+name: IP historical guards on exact reviewed commits, with independent current default-OFF contracts
+# Nineteen historical source guards assert facts about the tree at their own
+# review (exact path sets, byte-identical parents, "still unwired" code). They
+# are replayed unchanged, each on the exact commit where the whole file passes,
+# after proving the replayed module is byte-identical to the current file.
+# The current default-OFF contracts run in their own job, so a historical
+# failure can never hide them. No source, config, data or SQL is touched; no
+# native build, server or database.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ip-historical-guard-replay.yml
+      - tests/ip_historical_guard_replay.py
+      - tests/test_ip_current_default_off_contracts.py
+      - tests/ip_current_default_off_controls.py
+      - tests/test_f14_social_isolation_source.py
+      - tests/test_ip142_e1_pure_composition_source.py
+      - tests/test_ip_combined_c3_f14_partial_login.py
+      - tests/test_ip_f14_combined_pure_protocol_source.py
+      - tests/test_ip_f14_core6_positive_rndbot_adapter_source.py
+      - tests/test_ip_f14_core_active_quest_veto_source.py
+      - tests/test_ip_f14_core_group_aura_veto_source.py
+      - tests/test_ip_f14_core_quest_loot_veto_source.py
+      - tests/test_ip_f14_guid_send_attempt_evidence_source.py
+      - tests/test_ip_f14_human_viewer_session_epoch_source.py
+      - tests/test_ip_f14_lifecycle_source.py
+      - tests/test_ip_f14_preunlink_source_attribution.py
+      - tests/test_ip_f14_real_core_guid_observer_source.py
+      - tests/test_ip_f14_source_decision_creature_snapshot.py
+      - tests/test_ip_f14_viewer_rights_gate_source.py
+      - tests/test_ip_f14_viewer_suppression_attribution.py
+      - tests/test_ip_f19_login_floor_source.py
+      - tests/test_ip_grim_20261104_source_preservation.py
+      - tests/test_ip_paid_expansion_source.py
+      - src/**
+      - conf/**
+      - include.sh
+
+permissions:
+  contents: read
+
+jobs:
+  historical-replay:
+    name: Replay ${{ matrix.module }} on its exact reviewed commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - test_f14_social_isolation_source.py
+          - test_ip142_e1_pure_composition_source.py
+          - test_ip_combined_c3_f14_partial_login.py
+          - test_ip_f14_combined_pure_protocol_source.py
+          - test_ip_f14_core6_positive_rndbot_adapter_source.py
+          - test_ip_f14_core_active_quest_veto_source.py
+          - test_ip_f14_core_group_aura_veto_source.py
+          - test_ip_f14_core_quest_loot_veto_source.py
+          - test_ip_f14_guid_send_attempt_evidence_source.py
+          - test_ip_f14_human_viewer_session_epoch_source.py
+          - test_ip_f14_lifecycle_source.py
+          - test_ip_f14_preunlink_source_attribution.py
+          - test_ip_f14_real_core_guid_observer_source.py
+          - test_ip_f14_source_decision_creature_snapshot.py
+          - test_ip_f14_viewer_rights_gate_source.py
+          - test_ip_f14_viewer_suppression_attribution.py
+          - test_ip_f19_login_floor_source.py
+          - test_ip_grim_20261104_source_preservation.py
+          - test_ip_paid_expansion_source.py
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Replay the unchanged module on its pinned reviewed commit (skips reported, never waived)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tests/ip_historical_guard_replay.py '${{ matrix.module }}'
+
+  current-default-off-contracts:
+    name: Current default-OFF contracts and regression controls (independent of the replays)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Current-source default-OFF contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tests -p test_ip_current_default_off_contracts.py -v
+      - name: Regression controls (each caught edit fails the contracts; neutral rewrites pass)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tests/ip_current_default_off_controls.py
+      - name: Scope
+        if: always()
+        run: echo 'Source-level contracts only. No native build, server, database, config change or gameplay evidence.'
