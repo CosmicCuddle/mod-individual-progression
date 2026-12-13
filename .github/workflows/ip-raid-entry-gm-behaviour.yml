@@ -1,0 +1,67 @@
+name: IP raid entry and GM command behaviour (Onyxia, Naxxramas 40, .ip commands)
+# Runs the real current entry code (Onyxia trigger, Naxxramas 40 rune stone,
+# teleport hook for maps 249/533) and the real .ip get/set/setbot/setrep/tele/
+# attune handlers against stand-ins, with expected results from the conf comments
+# and the GM command documents. Negative and neutral controls run on scratch
+# copies of the source. The owner decisions pending listed in
+# docs/IP_RAID_ENTRY_GM_BEHAVIOUR_TESTS.md are not asserted. No source, config,
+# data or SQL is touched; no native build, server or database.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ip-raid-entry-gm-behaviour.yml
+      - tests/test_ip_raid_entry_behaviour.py
+      - tests/ip_raid_entry_behaviour_harness.cpp
+      - tests/test_ip_gm_command_behaviour.py
+      - tests/ip_gm_command_behaviour_harness.cpp
+      - tests/ip_raid_entry_gm_controls.py
+      - docs/IP_RAID_ENTRY_GM_BEHAVIOUR_TESTS.md
+      - src/vanillaScripts/instance_onyxias_lair.cpp
+      - src/naxx40Scripts/custom_gameobjects_40.cpp
+      - src/naxx40Scripts/naxxramas_40.h
+      - src/cs_individualProgression.cpp
+      - src/IndividualProgression.cpp
+      - src/IndividualProgression.h
+      - src/IndividualProgressionPlayer.cpp
+      - src/IndividualProgressionGmCommandAccessPolicy.h
+      - src/IndividualProgressionExpansionPolicy.h
+      - conf/**
+
+permissions:
+  contents: read
+
+jobs:
+  behaviour:
+    name: Raid entry and GM command behaviour (GCC and Clang, C++17 and C++20)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Raid entry behaviour
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ --version | head -1
+          clang++ --version | head -1
+          python3 -B -m unittest discover -s tests -p test_ip_raid_entry_behaviour.py -v
+      - name: GM command behaviour
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tests -p test_ip_gm_command_behaviour.py -v
+      - name: Negative and neutral controls on scratch copies
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tests/ip_raid_entry_gm_controls.py
+      - name: Scope (tests only)
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git status --porcelain
+          test -z "$(git status --porcelain)"
