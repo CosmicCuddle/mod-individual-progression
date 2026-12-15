@@ -25,6 +25,24 @@ inline constexpr Range AdditionalRanges[] = {
     {63744,63768,18037,3518}, {63885,63909,18065,3518},
     {64432,64440,18127,3521}, {69272,69293,19402,3521}
 };
+// Reviewed ordinary static identities. Both native zone lookups must agree.
+struct FactionRange { std::uint32_t first, last, entry, zone, alliance, horde; };
+inline constexpr FactionRange OrdinaryRanges[] = {
+    {60048,60068,17134,3518,978,941},
+    {60129,60152,17138,3518,978,941},
+    {28647,28648,17148,3518,978,941},
+    {28650,28653,17148,3518,978,941},
+    {60223,60255,17148,3518,978,941},
+    {63871,63884,18064,3518,978,941},
+    {65715,65720,18352,3518,978,941},
+    {64369,64403,18124,3521,970,0},
+    {64404,64431,18125,3521,970,0},
+    {64841,64851,18136,3521,970,0},
+    {64852,64864,18137,3521,970,0},
+    {63983,63996,18088,3521,942,0},
+    {140711,140715,18088,3521,942,0},
+    {69327,69397,19414,3483,946,947},
+};
 // Match identity and intended native faction slot only. Caller must establish
 // real static victim, native zone/phase/map, live reward row, stage and entitlement.
 constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t zone,
@@ -40,6 +58,9 @@ constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t z
         if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
             return zone == 3521 ? faction == 970 :
                 faction == (team == Team::Alliance ? 978u : 941u);
+    for (auto const& range : OrdinaryRanges)
+        if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
+            return faction != 0 && faction == (team == Team::Horde && range.horde ? range.horde : range.alliance);
     return false;
 }
 // Native adapter establishes these facts from the original victim and live spawn.
