@@ -98,6 +98,8 @@ Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
             resolved = ResolveEarlyOwnCityQuest(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)
             resolved = ResolveClothDonation(recipient, origin, primary, destination, incremental, spillover);
+        if (!resolved)
+            resolved = ResolveVanillaCityQuest(recipient, origin, primary, destination, incremental, spillover);
         if (resolved)
             evidence = &*resolved;
     }
