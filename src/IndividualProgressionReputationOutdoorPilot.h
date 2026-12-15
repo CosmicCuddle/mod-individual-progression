@@ -104,6 +104,20 @@ inline constexpr FactionRange FinalOrdinaryRanges[] = {
     {71105,71124,19947,3521,942,0},
     {71567,71580,20089,3521,942,0},
 };
+// Reviewed Skyguard static sources without special template/spawn auras.
+inline constexpr FactionRange SkyguardOrdinaryRanges[] = {
+    {671001,671012,21644,3519,1031,0},
+    {671013,671032,21649,3519,1031,0},
+    {671033,671051,21650,3519,1031,0},
+    {75613,75639,21652,3519,1031,0},
+    {671082,671129,21728,3519,1031,0},
+    {671192,671221,21804,3519,1031,0},
+    {671222,671260,21911,3519,1031,0},
+    {76677,76697,21912,3519,1031,0},
+    {76774,76794,21985,3519,1031,0},
+    {671261,671264,23029,3519,1031,0},
+    {671265,671282,23051,3519,1031,0},
+};
 // Match identity and intended native faction slot only. Caller must establish
 // real static victim, native zone/phase/map, live reward row, stage and entitlement.
 constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t zone,
@@ -137,6 +151,9 @@ constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t z
     for (auto const& range : FinalOrdinaryRanges)
         if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
             return faction != 0 && faction == (team == Team::Horde && range.horde ? range.horde : range.alliance);
+    for (auto const& range : SkyguardOrdinaryRanges)
+        if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
+            return faction == 1031;
     return false;
 }
 // Native adapter establishes these facts from the original victim and live spawn.
