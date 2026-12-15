@@ -7,7 +7,9 @@ int main()
     unsigned checks = 0, reviewed = 0;
     auto check = [&](bool got, bool expected) { ++checks; assert(got == expected); };
     for (unsigned spawn = 670400; spawn <= 670500; ++spawn) {
-        unsigned expectedEntry = spawn >= 670421 && spawn <= 670439 ? 18203u :
+        unsigned expectedEntry = spawn >= 670401 && spawn <= 670418 ? 18202u :
+            spawn >= 670481 && spawn <= 670484 ? 18211u :
+            spawn >= 670421 && spawn <= 670439 ? 18203u :
             spawn >= 670441 && spawn <= 670478 ? 18207u : 0u;
         if (expectedEntry) ++reviewed;
         for (auto team : {Team::Alliance,Team::Horde,Team::Other})
@@ -26,6 +28,6 @@ int main()
                     f.nativePositiveSlot=true; f.phaseCompatible=false; check(Eligible(f),false);
                 }
     }
-    assert(reviewed == 57);
+    assert(reviewed == 79);
     std::cout << checks << " Murkblood static evidence checks passed\n";
 }

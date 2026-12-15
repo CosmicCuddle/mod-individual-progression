@@ -77,6 +77,18 @@ inline constexpr FactionRange LinkedCombatRanges[] = {
     {71083,71104,19946,3521,942,0},
     {71536,71566,20088,3521,942,0},
 };
+// Reviewed remaining aura-free static sources. Native conditions and AI are unchanged.
+inline constexpr FactionRange AdditionalStaticRanges[] = {
+    {58272,58276,16878,3483,946,947},
+    {58279,58299,16878,3483,946,947},
+    {670401,670418,18202,3518,978,941},
+    {84445,84445,18204,3518,0,941},
+    {670481,670484,18211,3518,978,941},
+    {65506,65511,18238,3518,978,941},
+    {66911,66918,18658,3518,978,941},
+    {69320,69326,19413,3483,946,947},
+    {69897,69906,19519,3521,970,0},
+};
 // Match identity and intended native faction slot only. Caller must establish
 // real static victim, native zone/phase/map, live reward row, stage and entitlement.
 constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t zone,
@@ -104,6 +116,9 @@ constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t z
     for (auto const& range : LinkedCombatRanges)
         if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
             return faction == 942;
+    for (auto const& range : AdditionalStaticRanges)
+        if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
+            return faction != 0 && faction == (team == Team::Horde && range.horde ? range.horde : range.alliance);
     return false;
 }
 // Native adapter establishes these facts from the original victim and live spawn.
