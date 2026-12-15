@@ -1,6 +1,7 @@
 // CosmicCuddle: exact direct-instance reputation source evidence.
 // Unregistered draft. Requires the Core reward context including InstanceId.
 #include "IndividualProgressionReputation.h"
+#include "IndividualProgressionReputationOrdinaryDungeon.h"
 #include "IndividualProgression.h"
 #include "CreatureData.h"
 #include "Map.h"
@@ -53,7 +54,12 @@ std::optional<SourceEvidence> ResolveDirectInstanceKill(Player* recipient,
             route = Policy::Route::Icc;
             minimum = 16;
             break;
-        default: return std::nullopt;
+        default:
+            if (!IndividualProgressionReputationOrdinaryDungeon::Matches(origin.MapId, destination, origin.Difficulty))
+                return std::nullopt;
+            route = Policy::Route::Ordinary;
+            minimum = 8;
+            break;
     }
 
     Map const* map = recipient->FindMap();
@@ -61,6 +67,14 @@ std::optional<SourceEvidence> ResolveDirectInstanceKill(Player* recipient,
         map->GetInstanceId() != origin.InstanceId ||
         uint8(map->GetDifficulty()) != origin.Difficulty)
         return std::nullopt;
+
+    // These ordinary normal-mode routes must also remain Outland instances.
+    if (route == Policy::Route::Ordinary)
+    {
+        auto const* instance = sObjectMgr->GetInstanceTemplate(origin.MapId);
+        if (!instance || instance->Parent != MAP_OUTLAND || !map->IsNonRaidDungeon())
+            return std::nullopt;
+    }
 
     // Live in-memory DB data, not a caller's claim or an export-only map guess.
     // Restrict this first resolver to exact base-entry static spawn matches.
