@@ -17,6 +17,14 @@ inline constexpr Row Rows[] = {
     {106867,17136,3518}, {106868,17136,3518}, {106869,17137,3518}, {106870,17137,3518},
     {106871,17137,3518}
 };
+// Additional exact archive identities with zero archived zone IDs. The expected
+// zone is conditional on BOTH actual victim and live spawn terrain lookups.
+struct Range { std::uint32_t first, last, entry, zone; };
+inline constexpr Range AdditionalRanges[] = {
+    {60090,60109,17136,3518}, {60110,60128,17137,3518},
+    {63744,63768,18037,3518}, {63885,63909,18065,3518},
+    {64432,64440,18127,3521}, {69272,69293,19402,3521}
+};
 // Match identity and intended native faction slot only. Caller must establish
 // real static victim, native zone/phase/map, live reward row, stage and entitlement.
 constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t zone,
@@ -26,6 +34,10 @@ constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t z
         return false;
     for (auto const& row : Rows)
         if (row.spawn == spawn && row.entry == entry && row.zone == zone)
+            return zone == 3521 ? faction == 970 :
+                faction == (team == Team::Alliance ? 978u : 941u);
+    for (auto const& range : AdditionalRanges)
+        if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
             return zone == 3521 ? faction == 970 :
                 faction == (team == Team::Alliance ? 978u : 941u);
     return false;
