@@ -6,7 +6,7 @@ No registration or loader change: no gameplay activation. No native compilation 
 The policy distinguishes Block from Review. Review is not an approved live denial.
 Resolve every affected source and special faction before registration. Keep the
 mandatory gates independent of the two temporary balance settings. Trial values
-are explicit function arguments here; no configuration loader or toggle added yet.
+can be supplied explicitly for tests or read together through the configured adapter.
 The native adapter reads effective recipient access, caps by server progression
 limit, and binds supplied proof to the original context, recipient and reward leg.
 A resolver must produce evidence; no production evidence rows have been certified.
@@ -40,3 +40,7 @@ Reviewed exact starting-chain quest IDs 8325, 8326, 8327 (Blood Elf/Silvermoon) 
 ### Starter-chain objective fingerprint expansion
 
 The pilot now contains 30 exact quest rows (16 Blood Elf, 14 Draenei) extracted from the supplied world snapshot, including six class-specific Solanian introductions. Checks match minimum level, required class mask, predecessor, all six item and four NPC/gameobject objective slots and counts. The recipient must meet the class and minimum level requirements. Completion and own-race/area checks remain. No broad zone or race permission, no change to quest completion. Corrected the source inventory: area 3521 is Zangarmarsh, not a Draenei starting zone (Core AreaDefines.h at 2579005). Thirteen Exodar candidates reclassified, 199 own-zone candidates remain. These 30 are draft candidates, not a complete live allowlist; actual objective acquisition, scripted reward routes, nonzero race-unlock thresholds and native validation remain outstanding. Cloth and repeatable donation rules remain separate. Do not activate partial evidence.
+
+## Temporary trial configuration
+
+Exactly two approved options are now present in the isolated distribution template and existing IP LoadConfig path: IndividualProgression.Reputation.Balance.Enabled (default 1) and IndividualProgression.Reputation.CityQuestRate (default 0.75). The configured adapter reads a mutex-protected pair snapshot; invalid/non-finite rates outside [0,1] use 0.75 with a warning. Disabling trial balancing returns ordinary positive city quest/kill rates to native values; gates and city spillover policy remain independent. Fixed 0.50 grey eligible Vanilla and 0.75 city-kill rates apply when trial balancing is enabled, never as independently tunable options. No actual server config edited. The loader registration file is unchanged, configured reward entry point has no runtime callers yet. Remove both options and their loader/adapter state after owner acceptance; retest final fixed policy. No native build or activation approved.

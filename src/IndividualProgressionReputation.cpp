@@ -4,11 +4,15 @@
 #include "Player.h"
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 
 namespace IndividualProgressionReputation
 {
 namespace
 {
+std::mutex trialMutex;
+Policy::Trial configuredTrial{true, 0.75};
+
 Policy::Kind ConvertKind(ReputationRewardKind kind)
 {
     switch (kind)
@@ -47,6 +51,28 @@ Policy::Access ReadAccess(Player* player)
         p.race = Policy::Race::Draenei;
     return p;
 }
+}
+
+bool ConfigureTrial(bool balance, double cityQuestRate)
+{
+    bool const valid = std::isfinite(cityQuestRate) && cityQuestRate >= 0.0 && cityQuestRate <= 1.0;
+    std::lock_guard<std::mutex> guard(trialMutex);
+    configuredTrial = {balance, valid ? cityQuestRate : 0.75};
+    return valid;
+}
+
+Policy::Trial ReadTrial()
+{
+    std::lock_guard<std::mutex> guard(trialMutex);
+    return configuredTrial;
+}
+
+Result EvaluateConfiguredReward(Player* recipient, ReputationRewardContext const& origin,
+    uint32 primary, uint32 destination, bool incremental, bool spillover, float amount,
+    SourceEvidence const* evidence)
+{
+    return EvaluateReward(recipient, origin, primary, destination, incremental, spillover,
+        amount, evidence, ReadTrial());
 }
 
 Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,

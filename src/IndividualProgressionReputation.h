@@ -27,6 +27,10 @@ std::optional<SourceEvidence> ResolveDirectInstanceKill(Player* recipient,
 std::optional<SourceEvidence> ResolveEarlyOwnCityQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
     bool incremental, bool spillover);
+// Publish both trial settings together, including on config reload.
+// False reports an invalid rate; the published rate then uses 0.75.
+bool ConfigureTrial(bool balance, double cityQuestRate);
+Policy::Trial ReadTrial();
 struct Result
 {
     Policy::Verdict verdict;
@@ -37,4 +41,8 @@ struct Result
 Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
     uint32 primary, uint32 destination, bool incremental, bool spillover, float amount,
     SourceEvidence const* evidence, Policy::Trial trial);
+// Configured entry point for eventual hook registration, still unregistered.
+Result EvaluateConfiguredReward(Player* recipient, ReputationRewardContext const& origin,
+    uint32 primary, uint32 destination, bool incremental, bool spillover, float amount,
+    SourceEvidence const* evidence);
 }

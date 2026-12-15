@@ -4,6 +4,7 @@
 
 #include "IndividualProgression.h"
 #include "IndividualProgressionGroupPolicy.h"
+#include "IndividualProgressionReputation.h"
 #include "IndividualProgressionF14LoginPolicy.h"
 #include "IndividualProgressionF14StageFloorPolicy.h"
 #include "IndividualProgressionF14SocialIsolationPolicy.h"
@@ -1734,6 +1735,11 @@ private:
         sIndividualProgression->excludedAccountsRegex = sConfigMgr->GetOption<std::string>("IndividualProgression.ExcludedAccountsRegex", "");
         sIndividualProgression->botAccountsRegex = sConfigMgr->GetOption<std::string>("IndividualProgression.BotAccountsRegex", "^RNDBOT.*");
         sIndividualProgression->LoadAccountRegexes();
+        // Temporary REP trial settings only; never disable progression gates here.
+        bool const repBalance = sConfigMgr->GetOption<bool>("IndividualProgression.Reputation.Balance.Enabled", true);
+        float const repCityQuestRate = sConfigMgr->GetOption<float>("IndividualProgression.Reputation.CityQuestRate", 0.75f);
+        if (!IndividualProgressionReputation::ConfigureTrial(repBalance, repCityQuestRate))
+            LOG_WARN("module", "IndividualProgression.Reputation.CityQuestRate outside [0,1] or non-finite; using 0.75");
         sIndividualProgression->EnableSetRepCommand = sConfigMgr->GetOption<bool>("IndividualProgression.EnableSetRepCommand", false);
         sIndividualProgression->EnableAllSpellRanks = sConfigMgr->GetOption<bool>("IndividualProgression.EnableAllSpellRanks", false);
         sIndividualProgression->LimitedSetRepCommand = sConfigMgr->GetOption<bool>("IndividualProgression.LimitedSetRepCommand", true);
