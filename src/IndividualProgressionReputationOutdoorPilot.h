@@ -89,6 +89,21 @@ inline constexpr FactionRange AdditionalStaticRanges[] = {
     {69320,69326,19413,3483,946,947},
     {69897,69906,19519,3521,970,0},
 };
+// Reviewed ordinary combat-aura and dialogue sources; native effects remain unchanged.
+inline constexpr FactionRange FinalOrdinaryRanges[] = {
+    {28654,28657,17147,3518,978,941},
+    {60210,60222,17147,3518,978,941},
+    {213225,213225,17147,3518,978,941},
+    {213227,213227,17147,3518,978,941},
+    {213229,213229,17147,3518,978,941},
+    {213231,213231,17147,3518,978,941},
+    {213233,213233,17147,3518,978,941},
+    {65675,65679,18340,3521,942,0},
+    {65847,65847,18440,3518,978,941},
+    {69398,69404,19415,3483,946,947},
+    {71105,71124,19947,3521,942,0},
+    {71567,71580,20089,3521,942,0},
+};
 // Match identity and intended native faction slot only. Caller must establish
 // real static victim, native zone/phase/map, live reward row, stage and entitlement.
 constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t zone,
@@ -117,6 +132,9 @@ constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t z
         if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
             return faction == 942;
     for (auto const& range : AdditionalStaticRanges)
+        if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
+            return faction != 0 && faction == (team == Team::Horde && range.horde ? range.horde : range.alliance);
+    for (auto const& range : FinalOrdinaryRanges)
         if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
             return faction != 0 && faction == (team == Team::Horde && range.horde ? range.horde : range.alliance);
     return false;
