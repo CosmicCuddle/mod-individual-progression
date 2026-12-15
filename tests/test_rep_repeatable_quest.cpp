@@ -17,10 +17,30 @@ int main()
     for (bool itemOnly : {false,true})
         check(ReputationQuestItemEvidence::IsUnloggedRepeatableCandidate(logged,none,zero,repeat,periodic,itemOnly) ==
             (!logged && none && zero && repeat && !periodic && itemOnly));
+    // Independent fixture for the new exact reward definitions.
+    for (Id id : {9739u,9742u,9743u,9744u})
+    {
+        auto const* row = Quest::Find(id,970);
+        check(row && row->rewardOverride == 75000);
+        check(Quest::MatchesRewardSlot(*row,0,970,5,75000));
+        check(!Quest::MatchesRewardSlot(*row,0,970,5,0));
+    }
+    check(Quest::RepeatableRows.size() == 16);
     for (auto const& row : Quest::RepeatableRows)
     {
         check(Quest::Find(row.id,row.faction) == &row);
         check(row.item && row.turnInCreature && row.itemCount);
+        for (unsigned slot = 0; slot < 5; ++slot)
+        {
+            Id faction = slot == 0 ? row.faction : 0u;
+            int index = slot == 0 ? 5 : 0;
+            int overrideValue = slot == 0 && row.faction == 970 ? 75000 : 0;
+            check(Quest::MatchesRewardSlot(row,slot,faction,index,overrideValue));
+            check(!Quest::MatchesRewardSlot(row,slot,faction+1,index,overrideValue));
+            check(!Quest::MatchesRewardSlot(row,slot,faction,index+1,overrideValue));
+            check(!Quest::MatchesRewardSlot(row,slot,faction,index,overrideValue+1));
+        }
+        check(!Quest::MatchesRewardSlot(row,5,0,0,0));
         for (unsigned method : {0u,1u,2u})
         for (bool repeat : {false,true})
         for (bool periodic : {false,true})

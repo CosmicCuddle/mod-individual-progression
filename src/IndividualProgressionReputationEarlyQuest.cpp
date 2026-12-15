@@ -165,9 +165,8 @@ std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
         return std::nullopt;
     static_assert(QUEST_REPUTATIONS_COUNT == 5, "REP quest reward slot layout changed");
     for (unsigned i = 0; i < QUEST_REPUTATIONS_COUNT; ++i)
-        if (quest->RewardFactionId[i] != (i == 0 ? destination : 0u) ||
-            quest->RewardFactionValueId[i] != (i == 0 ? 5 : 0) ||
-            quest->RewardFactionValueIdOverride[i] != 0)
+        if (!Reviewed::MatchesRewardSlot(*row, i, quest->RewardFactionId[i],
+            quest->RewardFactionValueId[i], quest->RewardFactionValueIdOverride[i]))
             return std::nullopt;
     if (!std::equal(row->targets.begin(), row->targets.end(), std::begin(quest->RequiredNpcOrGo)) ||
         !std::equal(row->counts.begin(), row->counts.end(), std::begin(quest->RequiredNpcOrGoCount)))
