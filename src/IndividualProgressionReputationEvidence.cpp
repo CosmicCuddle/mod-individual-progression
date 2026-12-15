@@ -68,26 +68,40 @@ std::optional<SourceEvidence> ResolveDirectInstanceKill(Player* recipient,
         uint8(map->GetDifficulty()) != origin.Difficulty)
         return std::nullopt;
 
-    // These ordinary normal-mode routes must also remain Outland instances.
+    // Ordinary routes must retain the reviewed parent and nonraid instance type.
     if (route == Policy::Route::Ordinary)
     {
         auto const* instance = sObjectMgr->GetInstanceTemplate(origin.MapId);
-        if (!instance || instance->Parent != MAP_OUTLAND || !map->IsNonRaidDungeon())
+        if (!instance || instance->Parent != IndividualProgressionReputationOrdinaryDungeon::ParentMap(origin.MapId) || !map->IsNonRaidDungeon())
             return std::nullopt;
     }
 
     // Live in-memory DB data, not a caller's claim or an export-only map guess.
-    // Restrict this first resolver to exact base-entry static spawn matches.
+    // Require a single exact static spawn; ordinary heroics verify active templates.
     using SpawnId = ObjectGuid::LowType;
     if (origin.SpawnId > std::numeric_limits<SpawnId>::max() || origin.Difficulty >= 8)
         return std::nullopt;
     auto const* spawn = sObjectMgr->GetCreatureData(static_cast<SpawnId>(origin.SpawnId));
     if (!spawn || !spawn->dbData || spawn->spawnId != origin.SpawnId ||
-        spawn->id != origin.SourceId || spawn->id2 || spawn->id3 ||
+        !spawn->id || spawn->id2 || spawn->id3 ||
         spawn->mapid != origin.MapId ||
         !(spawn->spawnMask & (1u << origin.Difficulty)) ||
         !(spawn->phaseMask & recipient->GetPhaseMask()))
         return std::nullopt;
+
+    if (route == Policy::Route::Ordinary)
+    {
+        auto const* base = sObjectMgr->GetCreatureTemplate(spawn->id);
+        if (!base)
+            return std::nullopt;
+        uint32 const heroic = base->DifficultyEntry[0];
+        bool const heroicExists = heroic && sObjectMgr->GetCreatureTemplate(heroic);
+        if (!IndividualProgressionReputationOrdinaryDungeon::MatchesTemplate(
+            origin.Difficulty, spawn->id, heroic, heroicExists, origin.SourceId))
+            return std::nullopt;
+    }
+    else if (spawn->id != origin.SourceId)
+        return std::nullopt; // Existing specialised routes unchanged.
 
     auto const* rep = sObjectMgr->GetReputationOnKilEntry(origin.SourceId);
     if (!rep)
