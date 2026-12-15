@@ -78,6 +78,12 @@ constexpr Decision Evaluate(Access const& p, Reward const& r, Evidence const& e,
         return block;
     if (r.spillover && City(r.primary))
         return review; // outgoing non-city/umbrella pending review
+    // The Classic umbrella factions are not capital cities. Preserve native
+    // direct quest and spell gains; child city legs still pass the spillover gate.
+    if ((r.destination == 67 || r.destination == 469) &&
+        r.primary == r.destination && r.incremental && !r.spillover &&
+        (r.kind == Kind::Quest || r.kind == Kind::Spell))
+        return allow;
     bool const tbc = Contains(Tbc, r.destination);
     bool const wrath = Contains(Wrath, r.destination);
     if (tbc || wrath)
