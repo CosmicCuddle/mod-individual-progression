@@ -1,5 +1,6 @@
 // CosmicCuddle: native IP reputation adapter. Deliberately unregistered.
 #include "IndividualProgressionReputation.h"
+#include "IndividualProgressionReputationFactorySeed.h"
 #include "IndividualProgression.h"
 #include "Player.h"
 #include <algorithm>
@@ -52,6 +53,41 @@ Policy::Access ReadAccess(Player* player)
         p.race = Policy::Race::Draenei;
     return p;
 }
+
+std::optional<SourceEvidence> ResolveFactorySeed(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover, float amount)
+{
+    namespace Seed = IndividualProgressionReputationFactorySeed;
+    if (!recipient || !recipient->IsInWorld() || !recipient->GetSession() ||
+        origin.Kind != ReputationRewardKind::BotSeed)
+        return std::nullopt;
+    auto const team = recipient->GetTeamId(); // same team selection as factory
+    auto const seedTeam = team == TEAM_ALLIANCE ? Seed::Team::Alliance :
+        (team == TEAM_HORDE ? Seed::Team::Horde : Seed::Team::Other);
+    bool const exact = SameOrigin(origin, ReputationRewardContext{ReputationRewardKind::BotSeed, 0, destination}) &&
+        primary == destination;
+    auto const honored = ReputationMgr::ReputationRankToStanding(static_cast<ReputationRank>(REP_HONORED - 1)) + 1;
+    auto const access = ReadAccess(recipient);
+    bool const stage8 = access.enabled && access.verified && access.stage >= 8 &&
+        sIndividualProgression->hasPassedProgression(recipient, PROGRESSION_PRE_TBC);
+    if (!Seed::Matches(seedTeam, destination, recipient->GetLevel(), stage8, exact,
+        incremental, spillover, recipient->GetReputationMgr().GetReputation(destination), amount, honored))
+        return std::nullopt;
+    SourceEvidence proof;
+    proof.recipient = recipient;
+    proof.origin = origin;
+    proof.primary = primary;
+    proof.destination = destination;
+    proof.incremental = incremental;
+    proof.spillover = spillover;
+    proof.facts.bound = true;
+    proof.facts.eligible = true;
+    proof.facts.era = Policy::Era::Tbc;
+    proof.facts.route = Policy::Route::Ordinary;
+    proof.facts.minimum = 8;
+    return proof;
+}
 }
 
 bool ConfigureTrial(bool balance, double cityQuestRate)
@@ -92,7 +128,13 @@ Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
     // Resolve only explicitly supported source paths.
     // Do not replace an explicitly supplied but mismatched proof.
     std::optional<SourceEvidence> resolved;
-    if (!evidence)
+    if (origin.Kind == ReputationRewardKind::BotSeed)
+    {
+        // Factory identity is checked locally; external proof cannot widen it.
+        resolved = ResolveFactorySeed(recipient, origin, primary, destination, incremental, spillover, amount);
+        evidence = resolved ? &*resolved : nullptr;
+    }
+    else if (!evidence)
     {
         resolved = ResolveDirectInstanceKill(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)
