@@ -172,7 +172,8 @@ std::optional<SourceEvidence> ResolveDirectOutdoorKill(Player* recipient,
         originalTeam == TEAM_HORDE ? Outdoor::Team::Horde : Outdoor::Team::Other;
     // Reject unreviewed identities before looking up terrain or live spawn data.
     if (origin.SpawnId > std::numeric_limits<ObjectGuid::LowType>::max() ||
-        !Outdoor::Matches(origin.SpawnId, origin.SourceId, origin.CreatureZoneId, destination, team))
+        !Outdoor::MatchesWithNativeCredit(origin.SpawnId, origin.SourceId, origin.CreatureZoneId,
+            destination, team, origin.NativeCreatureKillCredit))
         return std::nullopt;
 
     Map const* map = recipient->FindMap();
@@ -201,7 +202,7 @@ std::optional<SourceEvidence> ResolveDirectOutdoorKill(Player* recipient,
     bool const stage8 = sIndividualProgression->hasPassedProgression(recipient, PROGRESSION_PRE_TBC);
     Outdoor::Facts facts{static_cast<uint32>(origin.SpawnId), origin.SourceId, origin.CreatureZoneId,
         spawnZone, destination, origin.MapId, origin.InstanceId, origin.Difficulty,
-        team, true, true, true, true, positiveSlot, stage8};
+        team, true, true, true, true, positiveSlot, stage8, origin.NativeCreatureKillCredit};
     if (!Outdoor::Eligible(facts))
         return std::nullopt;
 

@@ -118,6 +118,29 @@ inline constexpr FactionRange SkyguardOrdinaryRanges[] = {
     {671261,671264,23029,3519,1031,0},
     {671265,671282,23051,3519,1031,0},
 };
+// Special visibility sources are not ordinary matches. Preserve the native
+// KillRewarder eligibility (including group credit), rather than impose a new
+// recipient elixir/aura rule. Identity alone is never sufficient.
+inline constexpr FactionRange SkyguardSpecialRanges[] = {
+    {671052,671081,21651,3519,1031,0},
+    {671135,671151,21763,3519,1031,0},
+    {671152,671191,21787,3519,1031,0},
+    {27475,27475,23066,3519,1031,0},
+    {75590,75590,23067,3519,1031,0},
+    {28405,28405,23068,3519,1031,0},
+};
+constexpr bool MatchesSpecialSkyguard(std::uint32_t spawn, std::uint32_t entry,
+    std::uint32_t zone, std::uint32_t faction, Team team)
+{
+    if ((team != Team::Alliance && team != Team::Horde) || faction != 1031 || zone != 3519)
+        return false;
+    for (auto const& range : SkyguardSpecialRanges)
+        if (spawn >= range.first && spawn <= range.last && entry == range.entry)
+            return true;
+    return false;
+}
+constexpr bool MatchesWithNativeCredit(std::uint32_t spawn, std::uint32_t entry,
+    std::uint32_t zone, std::uint32_t faction, Team team, bool nativeCredit);
 // Match identity and intended native faction slot only. Caller must establish
 // real static victim, native zone/phase/map, live reward row, stage and entitlement.
 constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t zone,
@@ -156,18 +179,25 @@ constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t z
             return faction == 1031;
     return false;
 }
+constexpr bool MatchesWithNativeCredit(std::uint32_t spawn, std::uint32_t entry,
+    std::uint32_t zone, std::uint32_t faction, Team team, bool nativeCredit)
+{
+    return Matches(spawn, entry, zone, faction, team) ||
+        (nativeCredit && MatchesSpecialSkyguard(spawn, entry, zone, faction, team));
+}
 // Native adapter establishes these facts from the original victim and live spawn.
 struct Facts
 {
     std::uint32_t spawn, entry, zone, spawnZone, faction, map, instance, difficulty;
     Team team;
     bool direct, worldMap, exactStatic, phaseCompatible, nativePositiveSlot, stage8;
+    bool nativeKillCredit = false;
 };
 constexpr bool Eligible(Facts const& f)
 {
     return f.map == 530 && f.instance == 0 && f.difficulty == 0 &&
         f.direct && f.worldMap && f.exactStatic && f.phaseCompatible &&
         f.nativePositiveSlot && f.stage8 && f.zone != 0 && f.zone == f.spawnZone &&
-        Matches(f.spawn, f.entry, f.zone, f.faction, f.team);
+        MatchesWithNativeCredit(f.spawn, f.entry, f.zone, f.faction, f.team, f.nativeKillCredit);
 }
 }

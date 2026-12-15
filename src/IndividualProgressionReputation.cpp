@@ -38,7 +38,8 @@ bool SameOrigin(ReputationRewardContext const& a, ReputationRewardContext const&
         a.CreaturePhaseMask == b.CreaturePhaseMask &&
         a.QuestTurnInCreatureEntry == b.QuestTurnInCreatureEntry &&
         a.QuestRequiredItemsPresent == b.QuestRequiredItemsPresent &&
-        a.CreatureZoneId == b.CreatureZoneId;
+        a.CreatureZoneId == b.CreatureZoneId &&
+        a.NativeCreatureKillCredit == b.NativeCreatureKillCredit;
 }
 Policy::Access ReadAccess(Player* player)
 {
