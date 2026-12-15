@@ -14,6 +14,9 @@ struct Row
     Id item = 0, itemCount = 0, turnInCreature = 0;
     Id secondItem = 0, secondItemCount = 0;
     Id predecessor = 0;
+    bool repeatable = false;
+    Id minRepFaction = 0, maxRepFaction = 0;
+    std::int32_t minRep = 0, maxRep = 0;
 };
 constexpr std::array<Row, 13> Rows{{
     {9385,946,3483,1101,63,60,{16934,0,0,0},{10,0,0,0}},
@@ -49,7 +52,27 @@ constexpr std::array<Row, 4> ChainRows{{
     {10096,942,3521,0,62,60,{18137,18136,0,0},{10,10,0,0},0,0,17909,0,0,9747},
     {10921,935,3519,0,65,63,{20682,0,0,0},{1,0,0,0},0,0,22462,0,0,10920}
 }};
-// The Core snapshot already requires COMPLETE, actual quest log and NPC interaction.
+// Reviewed Consortium introductory and repeatable item turn-ins.
+constexpr std::array<Row, 6> RepeatableRows{{
+    {9893,933,3518,0,67,64,{0,0,0,0},{0,0,0,0},25433,10,18265,0,0,0,false,933,0,3000,0},
+    {9892,933,3518,0,67,64,{0,0,0,0},{0,0,0,0},25433,10,18265,0,0,9893,true,933,0,3000,0},
+    {9914,933,3518,0,66,64,{0,0,0,0},{0,0,0,0},25463,3,18333,0,0,0,false,0,933,0,2999},
+    {9915,933,3518,0,66,64,{0,0,0,0},{0,0,0,0},25463,3,18333,0,0,9914,true,0,933,0,2999},
+    {10262,933,3523,0,68,67,{0,0,0,0},{0,0,0,0},29209,10,19880,0,0,10265,false,0,0,0,0},
+    {10308,933,3523,0,68,67,{0,0,0,0},{0,0,0,0},29209,10,19880,0,0,10262,true,933,0,3000,0}
+}};
+constexpr bool MatchesQuestMode(Row const& row, unsigned method, bool repeatable, bool reset)
+{
+    return method == (row.repeatable ? 0u : 2u) && repeatable == row.repeatable && !reset;
+}
+constexpr bool MatchesRepRequirements(Row const& row, Id minFaction, std::int32_t minRep,
+    Id maxFaction, std::int32_t maxRep)
+{
+    return row.minRepFaction == minFaction && row.minRep == minRep &&
+        row.maxRepFaction == maxFaction && row.maxRep == maxRep;
+}
+// The Core snapshot requires valid NPC interaction, item possession and either
+// logged COMPLETE or a native-eligible unlogged item-only repeatable turn-in.
 // Item removal can change the live status to INCOMPLETE before reputation is awarded.
 constexpr bool CompletedAtTurnIn(Row const& row, bool liveComplete, bool itemsPresent, Id giver)
 {
@@ -78,6 +101,9 @@ constexpr Row const* Find(Id id, Id faction)
     for (auto const& row : ChainRows)
         if (row.id == id && row.faction == faction)
             return &row;
+    for (auto const& row : RepeatableRows)
+        if (row.id == id && row.faction == faction)
+            return &row;
     return nullptr;
 }
 constexpr bool MatchesRecipient(Row const& row, Id map, Id zone, Id level, Id raceMask,
@@ -87,7 +113,7 @@ constexpr bool MatchesRecipient(Row const& row, Id map, Id zone, Id level, Id ra
     if (map != 530 || zone != row.zone || level < row.minLevel || !raceMask ||
         (row.raceMask && !(raceMask & row.raceMask)) ||
         (teamFaction != 946 && teamFaction != 947) ||
-        ((row.faction == 946 || row.faction == 947) && teamFaction != row.faction) || !completed || !logged)
+        ((row.faction == 946 || row.faction == 947) && teamFaction != row.faction) || !completed || (!logged && !row.repeatable))
         return false;
     if ((row.turnInCreature && turnInCreature != row.turnInCreature) ||
         (row.item && !itemsPresent) || (row.predecessor && !predecessorRewarded))

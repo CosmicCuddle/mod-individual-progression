@@ -151,12 +151,14 @@ std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
 
     Quest const* quest = sObjectMgr->GetQuestTemplate(row->id);
     if (!quest || quest->GetQuestId() != row->id || quest->GetZoneOrSort() != int32(row->zone) ||
-        quest->GetQuestMethod() != 2 || quest->GetFlags() != 136 || quest->IsRepeatable() ||
+        !Reviewed::MatchesQuestMode(*row, quest->GetQuestMethod(), quest->IsRepeatable(),
+            quest->IsDaily() || quest->IsWeekly() || quest->IsMonthly() || quest->IsSeasonal()) || quest->GetFlags() != 136 ||
         quest->GetQuestLevel() != int32(row->level) || quest->GetMinLevel() != row->minLevel ||
         quest->GetMaxLevel() != 0 || quest->GetAllowableRaces() != row->raceMask ||
         quest->GetRequiredClasses() || quest->GetPrevQuestId() != int32(row->predecessor) || quest->GetExclusiveGroup() ||
         quest->GetBreadcrumbForQuestId() || quest->GetRequiredSkill() ||
-        quest->GetRequiredMinRepFaction() || quest->GetRequiredMaxRepFaction() ||
+        !Reviewed::MatchesRepRequirements(*row, quest->GetRequiredMinRepFaction(), quest->GetRequiredMinRepValue(),
+            quest->GetRequiredMaxRepFaction(), quest->GetRequiredMaxRepValue()) ||
         quest->GetRepObjectiveFaction() || quest->GetRepObjectiveFaction2() ||
         quest->GetPlayersSlain() || quest->GetTimeAllowed() || quest->GetSrcItemId() ||
         quest->GetSrcSpell())
@@ -176,11 +178,13 @@ std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
             return std::nullopt;
 
     uint16 const slot = recipient->FindQuestSlot(row->id);
-    if (slot >= MAX_QUEST_LOG_SIZE || recipient->GetQuestSlotQuestId(slot) != row->id)
+    bool const logged = slot < MAX_QUEST_LOG_SIZE && recipient->GetQuestSlotQuestId(slot) == row->id;
+    if (!logged && !row->repeatable)
         return std::nullopt;
     std::array<Reviewed::Id, 4> counters{};
-    for (uint8 i = 0; i < counters.size(); ++i)
-        counters[i] = recipient->GetQuestSlotCounter(slot, i);
+    if (logged)
+        for (uint8 i = 0; i < counters.size(); ++i)
+            counters[i] = recipient->GetQuestSlotCounter(slot, i);
     auto const team = recipient->GetTeamId(true);
     uint32 const teamFaction = team == TEAM_ALLIANCE ? 946u : (team == TEAM_HORDE ? 947u : 0u);
     bool const predecessorRewarded = row->predecessor && recipient->GetQuestRewardStatus(row->predecessor);
@@ -191,7 +195,7 @@ std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
         origin.QuestRequiredItemsPresent, origin.QuestTurnInCreatureEntry);
     if (!Reviewed::MatchesRecipient(*row, recipient->GetMapId(), recipient->GetZoneId(),
         recipient->GetLevel(), recipient->getRaceMask(), teamFaction,
-        completed, true, counters, origin.QuestRequiredItemsPresent,
+        completed, logged, counters, origin.QuestRequiredItemsPresent,
         origin.QuestTurnInCreatureEntry, predecessorRewarded))
         return std::nullopt;
 
