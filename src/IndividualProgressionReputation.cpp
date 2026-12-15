@@ -88,7 +88,7 @@ Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
         static_cast<double>(amount) - recipient->GetReputationMgr().GetReputation(destination);
     if (delta <= 0.0)
         return {Verdict::Allow, amount}; // independent losses; Core veto precedes derived legs
-    // Resolve only explicitly supported direct-instance or starting-quest paths.
+    // Resolve only explicitly supported source paths.
     // Do not replace an explicitly supplied but mismatched proof.
     std::optional<SourceEvidence> resolved;
     if (!evidence)
@@ -96,6 +96,8 @@ Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
         resolved = ResolveDirectInstanceKill(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)
             resolved = ResolveEarlyOwnCityQuest(recipient, origin, primary, destination, incremental, spillover);
+        if (!resolved)
+            resolved = ResolveClothDonation(recipient, origin, primary, destination, incremental, spillover);
         if (resolved)
             evidence = &*resolved;
     }

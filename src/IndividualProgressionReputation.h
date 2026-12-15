@@ -27,6 +27,10 @@ std::optional<SourceEvidence> ResolveDirectInstanceKill(Player* recipient,
 std::optional<SourceEvidence> ResolveEarlyOwnCityQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
     bool incremental, bool spillover);
+// Exact cloth donation quest definitions, including repeatable runecloth.
+std::optional<SourceEvidence> ResolveClothDonation(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover);
 // Publish both trial settings together, including on config reload.
 // False reports an invalid rate; the published rate then uses 0.75.
 bool ConfigureTrial(bool balance, double cityQuestRate);
