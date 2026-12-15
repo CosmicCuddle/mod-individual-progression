@@ -43,6 +43,11 @@ inline constexpr FactionRange OrdinaryRanges[] = {
     {140711,140715,18088,3521,942,0},
     {69327,69397,19414,3483,946,947},
 };
+// Custom Totem of Kar'dash static village spawns, not temporary escort attackers.
+inline constexpr FactionRange MurkbloodRanges[] = {
+    {670421,670439,18203,3518,978,941},
+    {670441,670478,18207,3518,978,941},
+};
 // Match identity and intended native faction slot only. Caller must establish
 // real static victim, native zone/phase/map, live reward row, stage and entitlement.
 constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t zone,
@@ -61,6 +66,9 @@ constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t z
     for (auto const& range : OrdinaryRanges)
         if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
             return faction != 0 && faction == (team == Team::Horde && range.horde ? range.horde : range.alliance);
+    for (auto const& range : MurkbloodRanges)
+        if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
+            return faction == (team == Team::Alliance ? range.alliance : range.horde);
     return false;
 }
 // Native adapter establishes these facts from the original victim and live spawn.

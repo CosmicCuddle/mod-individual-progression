@@ -26,8 +26,8 @@ int main()
                 }
         }
     assert(seen.size() == 281);
-    for (unsigned spawn = 670421; spawn <= 670478; ++spawn)
-        for (unsigned entry : {18203u,18207u})
-            check(Matches(spawn,entry,3518,978,Team::Alliance),false);
+    // Static village identities are now reviewed separately. Summoned attackers remain excluded.
+    for (unsigned entry : {18203u,18207u})
+        check(Matches(0,entry,3518,978,Team::Alliance),false);
     std::cout << checks << " ordinary outdoor checks passed\n";
 }
