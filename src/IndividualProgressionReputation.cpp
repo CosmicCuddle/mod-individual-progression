@@ -62,12 +62,14 @@ Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
         static_cast<double>(amount) - recipient->GetReputationMgr().GetReputation(destination);
     if (delta <= 0.0)
         return {Verdict::Allow, amount}; // independent losses; Core veto precedes derived legs
-    // A missing proof may be resolved for the narrow direct-instance kill path.
+    // Resolve only explicitly supported direct-instance or starting-quest paths.
     // Do not replace an explicitly supplied but mismatched proof.
     std::optional<SourceEvidence> resolved;
     if (!evidence)
     {
         resolved = ResolveDirectInstanceKill(recipient, origin, primary, destination, incremental, spillover);
+        if (!resolved)
+            resolved = ResolveEarlyOwnCityQuest(recipient, origin, primary, destination, incremental, spillover);
         if (resolved)
             evidence = &*resolved;
     }

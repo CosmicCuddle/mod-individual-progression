@@ -23,6 +23,10 @@ struct SourceEvidence
 std::optional<SourceEvidence> ResolveDirectInstanceKill(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
     bool incremental, bool spillover);
+// Narrow early-race quest evidence pilot; not an exhaustive source list.
+std::optional<SourceEvidence> ResolveEarlyOwnCityQuest(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover);
 struct Result
 {
     Policy::Verdict verdict;
