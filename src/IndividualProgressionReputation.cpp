@@ -33,7 +33,9 @@ bool SameOrigin(ReputationRewardContext const& a, ReputationRewardContext const&
         a.MapId == b.MapId && a.SpawnId == b.SpawnId && a.Difficulty == b.Difficulty &&
         a.HasCreatureLocation == b.HasCreatureLocation && a.GreyQuest == b.GreyQuest &&
         a.InstanceId == b.InstanceId && a.SpellEffectIndex == b.SpellEffectIndex &&
-        a.CastItemEntry == b.CastItemEntry && a.DirectSelfCast == b.DirectSelfCast;
+        a.CastItemEntry == b.CastItemEntry && a.DirectSelfCast == b.DirectSelfCast &&
+        a.CreatureBaseEntry == b.CreatureBaseEntry && a.SummonerCreatureEntry == b.SummonerCreatureEntry &&
+        a.CreaturePhaseMask == b.CreaturePhaseMask;
 }
 Policy::Access ReadAccess(Player* player)
 {
