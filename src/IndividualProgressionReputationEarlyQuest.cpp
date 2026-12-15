@@ -154,7 +154,7 @@ std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
         quest->GetQuestMethod() != 2 || quest->GetFlags() != 136 || quest->IsRepeatable() ||
         quest->GetQuestLevel() != int32(row->level) || quest->GetMinLevel() != row->minLevel ||
         quest->GetMaxLevel() != 0 || quest->GetAllowableRaces() != row->raceMask ||
-        quest->GetRequiredClasses() || quest->GetPrevQuestId() || quest->GetExclusiveGroup() ||
+        quest->GetRequiredClasses() || quest->GetPrevQuestId() != int32(row->predecessor) || quest->GetExclusiveGroup() ||
         quest->GetBreadcrumbForQuestId() || quest->GetRequiredSkill() ||
         quest->GetRequiredMinRepFaction() || quest->GetRequiredMaxRepFaction() ||
         quest->GetRepObjectiveFaction() || quest->GetRepObjectiveFaction2() ||
@@ -183,10 +183,16 @@ std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
         counters[i] = recipient->GetQuestSlotCounter(slot, i);
     auto const team = recipient->GetTeamId(true);
     uint32 const teamFaction = team == TEAM_ALLIANCE ? 946u : (team == TEAM_HORDE ? 947u : 0u);
+    bool const predecessorRewarded = row->predecessor && recipient->GetQuestRewardStatus(row->predecessor);
+    if (!Reviewed::MatchesPredecessor(*row, quest->GetPrevQuestId(), predecessorRewarded))
+        return std::nullopt;
+    bool const completed = Reviewed::CompletedAtTurnIn(*row,
+        recipient->GetQuestStatus(row->id) == QUEST_STATUS_COMPLETE,
+        origin.QuestRequiredItemsPresent, origin.QuestTurnInCreatureEntry);
     if (!Reviewed::MatchesRecipient(*row, recipient->GetMapId(), recipient->GetZoneId(),
         recipient->GetLevel(), recipient->getRaceMask(), teamFaction,
-        recipient->GetQuestStatus(row->id) == QUEST_STATUS_COMPLETE, true, counters,
-        origin.QuestRequiredItemsPresent, origin.QuestTurnInCreatureEntry))
+        completed, true, counters, origin.QuestRequiredItemsPresent,
+        origin.QuestTurnInCreatureEntry, predecessorRewarded))
         return std::nullopt;
 
     // Core's normal turn-in checks remain authoritative. This only classifies

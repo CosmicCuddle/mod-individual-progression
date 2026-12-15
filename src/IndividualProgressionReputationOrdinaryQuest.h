@@ -13,6 +13,7 @@ struct Row
     std::array<Id, 4> counts;
     Id item = 0, itemCount = 0, turnInCreature = 0;
     Id secondItem = 0, secondItemCount = 0;
+    Id predecessor = 0;
 };
 constexpr std::array<Row, 13> Rows{{
     {9385,946,3483,1101,63,60,{16934,0,0,0},{10,0,0,0}},
@@ -41,6 +42,23 @@ constexpr std::array<Row, 9> ItemRows{{
     {10290,933,3523,0,70,68,{0,0,0,0},{0,0,0,0},29163,4,20067},
     {10450,947,3483,690,60,58,{0,0,0,0},{0,0,0,0},30327,12,21256}
 }};
+// Reviewed direct follow-ups to the existing kill quest catalogue.
+constexpr std::array<Row, 4> ChainRows{{
+    {9894,942,3521,0,62,60,{18282,0,0,0},{1,0,0,0},0,0,18070,0,0,9747},
+    {10057,946,3483,1101,61,58,{16977,16978,0,0},{1,1,0,0},0,0,16827,0,0,10050},
+    {10096,942,3521,0,62,60,{18137,18136,0,0},{10,10,0,0},0,0,17909,0,0,9747},
+    {10921,935,3519,0,65,63,{20682,0,0,0},{1,0,0,0},0,0,22462,0,0,10920}
+}};
+// The Core snapshot already requires COMPLETE, actual quest log and NPC interaction.
+// Item removal can change the live status to INCOMPLETE before reputation is awarded.
+constexpr bool CompletedAtTurnIn(Row const& row, bool liveComplete, bool itemsPresent, Id giver)
+{
+    return row.item ? itemsPresent && row.turnInCreature && giver == row.turnInCreature : liveComplete;
+}
+constexpr bool MatchesPredecessor(Row const& row, std::int32_t livePredecessor, bool rewarded)
+{
+    return livePredecessor == static_cast<std::int32_t>(row.predecessor) && (!row.predecessor || rewarded);
+}
 // Match every native item slot, including unused slots, against the reviewed row.
 constexpr bool MatchesItemSlot(Row const& row, unsigned slot, Id item, Id count)
 {
@@ -57,18 +75,22 @@ constexpr Row const* Find(Id id, Id faction)
     for (auto const& row : ItemRows)
         if (row.id == id && row.faction == faction)
             return &row;
+    for (auto const& row : ChainRows)
+        if (row.id == id && row.faction == faction)
+            return &row;
     return nullptr;
 }
 constexpr bool MatchesRecipient(Row const& row, Id map, Id zone, Id level, Id raceMask,
     Id teamFaction, bool completed, bool logged, std::array<Id,4> const& counters,
-    bool itemsPresent = false, Id turnInCreature = 0)
+    bool itemsPresent = false, Id turnInCreature = 0, bool predecessorRewarded = false)
 {
     if (map != 530 || zone != row.zone || level < row.minLevel || !raceMask ||
         (row.raceMask && !(raceMask & row.raceMask)) ||
         (teamFaction != 946 && teamFaction != 947) ||
         ((row.faction == 946 || row.faction == 947) && teamFaction != row.faction) || !completed || !logged)
         return false;
-    if (row.item && (!itemsPresent || turnInCreature != row.turnInCreature))
+    if ((row.turnInCreature && turnInCreature != row.turnInCreature) ||
+        (row.item && !itemsPresent) || (row.predecessor && !predecessorRewarded))
         return false;
     for (unsigned i = 0; i < row.counts.size(); ++i)
         if (counters[i] < row.counts[i])
