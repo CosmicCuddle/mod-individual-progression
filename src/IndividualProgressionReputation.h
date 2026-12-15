@@ -1,0 +1,30 @@
+// CosmicCuddle: native REP bridge, source-only candidate. No registration.
+#pragma once
+#include "IndividualProgressionReputationPolicy.h"
+#include "ReputationMgr.h"
+
+namespace IndividualProgressionReputation
+{
+namespace Policy = IndividualProgressionReputationPolicy;
+// Call-scoped proof, never cached by faction alone or manufactured from race/map.
+struct SourceEvidence
+{
+    Player const* recipient = nullptr;
+    ReputationRewardContext origin{};
+    uint32 primary = 0;
+    uint32 destination = 0;
+    bool incremental = true;
+    bool spillover = false;
+    Policy::Evidence facts{};
+};
+struct Result
+{
+    Policy::Verdict verdict;
+    float amount;
+};
+// The eventual policy hook must resolve exact evidence first, log review/block
+// decisions, and never register until the complete source inventory is accepted.
+Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
+    uint32 primary, uint32 destination, bool incremental, bool spillover, float amount,
+    SourceEvidence const* evidence, Policy::Trial trial);
+}
