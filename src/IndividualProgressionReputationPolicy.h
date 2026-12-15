@@ -66,6 +66,14 @@ constexpr Decision Evaluate(Access const& p, Reward const& r, Evidence const& e,
     constexpr Decision review{Verdict::Review, 0.0};
     if (!p.enabled || r.delta <= 0)
         return allow; // independent legitimate losses, native no-op
+    // Factory seeds must not fall through to the ordinary Vanilla/neutral rules.
+    // The native resolver supplies bound proof only for a valid direct Honored seed.
+    if (r.kind == Kind::BotSeed &&
+        (!e.bound || !e.eligible || r.incremental || r.spillover || r.primary != r.destination ||
+         e.era != Era::Tbc || e.route != Route::Ordinary || e.minimum != 8 ||
+         !(r.destination == 1011 || r.destination == 942 || r.destination == 989 ||
+           r.destination == 935 || r.destination == 946 || r.destination == 947)))
+        return block;
     if (r.spillover && City(r.destination))
         return block;
     if (r.spillover && City(r.primary))
