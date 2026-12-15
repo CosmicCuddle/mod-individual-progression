@@ -150,7 +150,7 @@ std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
         return std::nullopt;
 
     Quest const* quest = sObjectMgr->GetQuestTemplate(row->id);
-    if (!quest || quest->GetQuestId() != row->id || quest->GetZoneOrSort() != 3483 ||
+    if (!quest || quest->GetQuestId() != row->id || quest->GetZoneOrSort() != int32(row->zone) ||
         quest->GetQuestMethod() != 2 || quest->GetFlags() != 136 || quest->IsRepeatable() ||
         quest->GetQuestLevel() != int32(row->level) || quest->GetMinLevel() != row->minLevel ||
         quest->GetMaxLevel() != 0 || quest->GetAllowableRaces() != row->raceMask ||

@@ -1,4 +1,4 @@
-// CosmicCuddle: reviewed normal Hellfire Peninsula kill quest identities.
+// CosmicCuddle: reviewed ordinary Outland kill quest identities.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -8,14 +8,24 @@ namespace IndividualProgressionReputationOrdinaryQuest
 using Id = std::uint32_t;
 struct Row
 {
-    Id id, faction, raceMask, level, minLevel;
+    Id id, faction, zone, raceMask, level, minLevel;
     std::array<std::int32_t, 4> targets;
     std::array<Id, 4> counts;
 };
-constexpr std::array<Row, 3> Rows{{
-    {9385,946,1101,63,60,{16934,0,0,0},{10,0,0,0}},
-    {10050,946,1101,61,58,{16904,16905,16906,0},{12,10,5,0}},
-    {10220,947,690,61,58,{16904,16906,16905,0},{12,8,6,0}}
+constexpr std::array<Row, 13> Rows{{
+    {9385,946,3483,1101,63,60,{16934,0,0,0},{10,0,0,0}},
+    {9747,942,3521,0,62,60,{18080,18077,18079,20115},{1,6,8,6}},
+    {9895,942,3521,0,62,60,{18281,0,0,0},{1,0,0,0}},
+    {9900,933,3518,0,67,65,{18298,0,0,0},{1,0,0,0}},
+    {9925,933,3518,0,66,64,{17981,0,0,0},{8,0,0,0}},
+    {10050,946,3483,1101,61,58,{16904,16905,16906,0},{12,10,5,0}},
+    {10159,942,3483,0,63,61,{19349,19350,0,0},{8,8,0,0}},
+    {10220,947,3483,690,61,58,{16904,16906,16905,0},{12,8,6,0}},
+    {10315,933,3523,0,70,68,{20248,0,0,0},{15,0,0,0}},
+    {10336,933,3523,0,70,68,{20141,20394,0,0},{10,5,0,0}},
+    {10770,942,3522,0,67,65,{21021,0,0,0},{8,0,0,0}},
+    {10878,1011,3519,0,63,62,{21661,21902,21907,0},{8,4,2,0}},
+    {10920,935,3519,0,65,63,{18467,0,0,0},{20,0,0,0}}
 }};
 constexpr Row const* Find(Id id, Id faction)
 {
@@ -27,8 +37,10 @@ constexpr Row const* Find(Id id, Id faction)
 constexpr bool MatchesRecipient(Row const& row, Id map, Id zone, Id level, Id raceMask,
     Id teamFaction, bool completed, bool logged, std::array<Id,4> const& counters)
 {
-    if (map != 530 || zone != 3483 || level < row.minLevel || !(raceMask & row.raceMask) ||
-        teamFaction != row.faction || !completed || !logged)
+    if (map != 530 || zone != row.zone || level < row.minLevel || !raceMask ||
+        (row.raceMask && !(raceMask & row.raceMask)) ||
+        (teamFaction != 946 && teamFaction != 947) ||
+        ((row.faction == 946 || row.faction == 947) && teamFaction != row.faction) || !completed || !logged)
         return false;
     for (unsigned i = 0; i < row.counts.size(); ++i)
         if (counters[i] < row.counts[i])
