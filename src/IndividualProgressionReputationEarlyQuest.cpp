@@ -6,6 +6,8 @@
 #include "Player.h"
 #include "QuestDef.h"
 #include <array>
+#include <algorithm>
+#include <iterator>
 
 namespace IndividualProgressionReputation
 {
@@ -21,14 +23,46 @@ struct StarterQuest
     int32 level;
     int32 rewardIndex;
     uint32 predecessor;
+    uint32 minLevel;
+    uint32 classMask;
+    std::array<uint32, 6> items;
+    std::array<uint32, 6> itemCounts;
+    std::array<int32, 4> targets;
+    std::array<uint32, 4> targetCounts;
 };
-constexpr std::array<StarterQuest, 5> StarterQuests{{
-    {8325, 911, RACE_BLOODELF, 512, 3431, 1, 5, 0},
-    {8326, 911, RACE_BLOODELF, 512, 3431, 3, 5, 8325},
-    {8327, 911, RACE_BLOODELF, 512, 3431, 3, 1, 8326},
-    {9279, 930, RACE_DRAENEI, 1024, 3526, 1, 3, 0},
-    {9280, 930, RACE_DRAENEI, 1024, 3526, 1, 5, 9279}
+constexpr std::array<StarterQuest, 30> StarterQuests{{
+    {8325, 911, RACE_BLOODELF, 512, 3431, 1, 5, 0, 1, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {15274,0,0,0}, {8,0,0,0}},
+    {8326, 911, RACE_BLOODELF, 512, 3431, 3, 5, 8325, 1, 0, {20797,0,0,0,0,0}, {8,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {8327, 911, RACE_BLOODELF, 512, 3431, 3, 1, 8326, 1, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {8330, 911, RACE_BLOODELF, 512, 3431, 4, 5, 0, 2, 0, {20470,20471,20472,0,0,0}, {1,1,1,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {8334, 911, RACE_BLOODELF, 512, 3431, 4, 5, 8327, 1, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {15271,15294,0,0}, {7,7,0,0}},
+    {8335, 911, RACE_BLOODELF, 512, 3431, 5, 6, 8334, 1, 0, {0,0,20799,0,0,0}, {0,0,1,0,0,0}, {15273,15298,0,0}, {8,2,0,0}},
+    {8336, 911, RACE_BLOODELF, 512, 3431, 4, 5, 0, 2, 0, {20482,0,0,0,0,0}, {6,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {8338, 911, RACE_BLOODELF, 512, 3431, 4, 5, 0, 1, 0, {20483,0,0,0,0,0}, {1,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {8345, 911, RACE_BLOODELF, 512, 3431, 4, 5, 0, 2, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {-180516,0,0,0}, {1,0,0,0}},
+    {8347, 911, RACE_BLOODELF, 512, 3431, 5, 1, 8335, 4, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {9279, 930, RACE_DRAENEI, 1024, 3526, 1, 3, 0, 1, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {9280, 930, RACE_DRAENEI, 1024, 3526, 1, 5, 9279, 1, 0, {22889,0,0,0,0,0}, {8,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {9283, 930, RACE_DRAENEI, 1024, 3526, 2, 6, 9409, 1, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {16483,0,0,0}, {1,0,0,0}},
+    {9293, 930, RACE_DRAENEI, 1101, 3526, 2, 5, 10302, 1, 0, {22934,0,0,0,0,0}, {10,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {9303, 930, RACE_DRAENEI, 1101, 3526, 4, 6, 0, 2, 0, {0,0,22962,0,0,0}, {0,0,1,0,0,0}, {16534,0,0,0}, {6,0,0,0}},
+    {9305, 930, RACE_DRAENEI, 1101, 3526, 4, 5, 0, 2, 0, {22978,0,0,0,0,0}, {4,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {9309, 930, RACE_DRAENEI, 1101, 3526, 5, 2, 9303, 2, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {9311, 930, RACE_DRAENEI, 1101, 3526, 5, 7, 10303, 2, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {16522,0,0,0}, {1,0,0,0}},
+    {9312, 930, RACE_DRAENEI, 1101, 3526, 5, 2, 9311, 3, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {9371, 930, RACE_DRAENEI, 1101, 3526, 2, 2, 9409, 1, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {9409, 930, RACE_DRAENEI, 0, 3526, 2, 2, 9280, 1, 0, {23568,0,0,0,0,0}, {1,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {10068, 911, RACE_BLOODELF, 512, 3431, 2, 1, 8328, 2, 128, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {10069, 911, RACE_BLOODELF, 512, 3431, 2, 1, 9676, 2, 2, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {10070, 911, RACE_BLOODELF, 512, 3431, 2, 1, 9393, 2, 4, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {10071, 911, RACE_BLOODELF, 512, 3431, 2, 1, 9392, 2, 8, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {10072, 911, RACE_BLOODELF, 512, 3431, 2, 1, 8564, 2, 16, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {10073, 911, RACE_BLOODELF, 512, 3431, 2, 1, 8563, 2, 256, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
+    {10302, 930, RACE_DRAENEI, 1101, 3526, 2, 5, 0, 1, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {16516,0,0,0}, {8,0,0,0}},
+    {10303, 930, RACE_DRAENEI, 1101, 3526, 4, 5, 9309, 1, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {16521,0,0,0}, {10,0,0,0}},
+    {10304, 930, RACE_DRAENEI, 0, 3526, 4, 3, 9294, 1, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0}, {0,0,0,0}},
 }};
+static_assert(QUEST_ITEM_OBJECTIVES_COUNT == 6 && QUEST_OBJECTIVES_COUNT == 4, "REP quest objective layout changed");
 }
 std::optional<SourceEvidence> ResolveEarlyOwnCityQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
@@ -69,11 +103,17 @@ std::optional<SourceEvidence> ResolveEarlyOwnCityQuest(Player* recipient,
     Quest const* quest = sObjectMgr->GetQuestTemplate(rule->id);
     if (!quest || quest->GetQuestId() != rule->id ||
         quest->GetZoneOrSort() != rule->sort || quest->GetQuestLevel() != rule->level ||
-        quest->GetAllowableRaces() != rule->raceMask || quest->GetRequiredClasses() != 0 ||
-        quest->GetMinLevel() != 1 || quest->IsRepeatable() ||
+        quest->GetAllowableRaces() != rule->raceMask || quest->GetRequiredClasses() != rule->classMask ||
+        quest->GetMinLevel() != rule->minLevel || recipient->GetLevel() < rule->minLevel ||
+        (rule->classMask && !(recipient->getClassMask() & rule->classMask)) ||
+        quest->GetPrevQuestId() != int32(rule->predecessor) || quest->IsRepeatable() ||
         quest->RewardFactionId[0] != rule->faction ||
         quest->RewardFactionValueId[0] != rule->rewardIndex ||
         quest->RewardFactionValueIdOverride[0] != 0 ||
+        !std::equal(rule->items.begin(), rule->items.end(), std::begin(quest->RequiredItemId)) ||
+        !std::equal(rule->itemCounts.begin(), rule->itemCounts.end(), std::begin(quest->RequiredItemCount)) ||
+        !std::equal(rule->targets.begin(), rule->targets.end(), std::begin(quest->RequiredNpcOrGo)) ||
+        !std::equal(rule->targetCounts.begin(), rule->targetCounts.end(), std::begin(quest->RequiredNpcOrGoCount)) ||
         recipient->GetQuestStatus(rule->id) != QUEST_STATUS_COMPLETE ||
         (rule->predecessor && recipient->GetQuestStatus(rule->predecessor) != QUEST_STATUS_REWARDED))
         return std::nullopt;
