@@ -26,7 +26,8 @@ bool SameOrigin(ReputationRewardContext const& a, ReputationRewardContext const&
 {
     return a.Kind == b.Kind && a.SourceId == b.SourceId && a.OriginalFaction == b.OriginalFaction &&
         a.MapId == b.MapId && a.SpawnId == b.SpawnId && a.Difficulty == b.Difficulty &&
-        a.HasCreatureLocation == b.HasCreatureLocation && a.GreyQuest == b.GreyQuest;
+        a.HasCreatureLocation == b.HasCreatureLocation && a.GreyQuest == b.GreyQuest &&
+        a.InstanceId == b.InstanceId;
 }
 Policy::Access ReadAccess(Player* player)
 {
@@ -61,6 +62,15 @@ Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
         static_cast<double>(amount) - recipient->GetReputationMgr().GetReputation(destination);
     if (delta <= 0.0)
         return {Verdict::Allow, amount}; // independent losses; Core veto precedes derived legs
+    // A missing proof may be resolved for the narrow direct-instance kill path.
+    // Do not replace an explicitly supplied but mismatched proof.
+    std::optional<SourceEvidence> resolved;
+    if (!evidence)
+    {
+        resolved = ResolveDirectInstanceKill(recipient, origin, primary, destination, incremental, spillover);
+        if (resolved)
+            evidence = &*resolved;
+    }
     Policy::Evidence facts;
     bool const identified = origin.SourceId != 0 ||
         origin.Kind == ReputationRewardKind::BotSeed ||

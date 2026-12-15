@@ -28,3 +28,7 @@ Required tests before registration:
 - FAP and existing source/rank hooks, native compilation and gameplay after approval.
 
 One-time character migration is separate and not implemented here.
+
+## First native source resolver — direct instance kills
+
+Requires Core #301 at 25790056bdc45e70fcd9a049a3c0a8319ffeaf82 or a later explicitly compatible revision, with creature InstanceId. The resolver covers only four owner-approved instance routes (534/990, 564/1012, 585/1077, 631/1156). It checks live spawn ID, exact base entry, original and destination faction, map, instance, difficulty mask, phase, positive team-appropriate reward slot, and existing Hyjal/BT attunements. Effective stage and cap remain independently evaluated by the policy. No wildcard or automatic proof for redirected, secondary, dynamic, multispawn, alternate difficulty-template, quest or spell sources. Missing evidence remains unresolved; the policy is still unregistered. The offline 954-spawn inventory is a review record, not a hard-coded allowlist or certification. Validate actual spawn/phase/instance semantics, safe cache read lifetime across reloads, and native reward routing before registration. No native compilation approved.

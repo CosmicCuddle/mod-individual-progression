@@ -2,6 +2,7 @@
 #pragma once
 #include "IndividualProgressionReputationPolicy.h"
 #include "ReputationMgr.h"
+#include <optional>
 
 namespace IndividualProgressionReputation
 {
@@ -17,6 +18,11 @@ struct SourceEvidence
     bool spillover = false;
     Policy::Evidence facts{};
 };
+// Only direct, static-spawn rewards in four reviewed instance routes.
+// No claim of provenance for dynamic spawns, difficulty variants or spell rewards.
+std::optional<SourceEvidence> ResolveDirectInstanceKill(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover);
 struct Result
 {
     Policy::Verdict verdict;
