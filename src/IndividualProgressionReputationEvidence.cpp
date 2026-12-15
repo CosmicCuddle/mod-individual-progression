@@ -3,6 +3,7 @@
 #include "IndividualProgressionReputation.h"
 #include "IndividualProgressionReputationOrdinaryDungeon.h"
 #include "IndividualProgressionReputationBlackMorass.h"
+#include "IndividualProgressionReputationOutdoorPilot.h"
 #include "IndividualProgression.h"
 #include "CreatureData.h"
 #include "Map.h"
@@ -150,6 +151,72 @@ std::optional<SourceEvidence> ResolveDirectInstanceKill(Player* recipient,
     proof.facts.minimum = minimum;
     // EvaluateReward independently reads effective recipient stage/cap.
     // No new access privilege, no quest completion, no reputation write here.
+    return proof;
+}
+
+std::optional<SourceEvidence> ResolveDirectOutdoorKill(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover)
+{
+    namespace Outdoor = IndividualProgressionReputationOutdoorPilot;
+    if (!recipient || !recipient->IsInWorld() || !incremental || spillover ||
+        origin.Kind != ReputationRewardKind::Creature || origin.MapId != 530 ||
+        origin.InstanceId || origin.Difficulty || !origin.HasCreatureLocation ||
+        !origin.SpawnId || !origin.CreatureZoneId || !origin.SourceId ||
+        origin.CreatureBaseEntry != origin.SourceId || origin.SummonerCreatureEntry ||
+        origin.OriginalFaction != primary || primary != destination)
+        return std::nullopt;
+
+    auto const originalTeam = recipient->GetTeamId(true);
+    auto const team = originalTeam == TEAM_ALLIANCE ? Outdoor::Team::Alliance :
+        originalTeam == TEAM_HORDE ? Outdoor::Team::Horde : Outdoor::Team::Other;
+    // Reject unreviewed identities before looking up terrain or live spawn data.
+    if (origin.SpawnId > std::numeric_limits<ObjectGuid::LowType>::max() ||
+        !Outdoor::Matches(origin.SpawnId, origin.SourceId, origin.CreatureZoneId, destination, team))
+        return std::nullopt;
+
+    Map const* map = recipient->FindMap();
+    if (!map || !map->IsWorldMap() || map->GetId() != origin.MapId ||
+        map->GetInstanceId() != origin.InstanceId ||
+        uint8(map->GetDifficulty()) != origin.Difficulty)
+        return std::nullopt;
+
+    auto const* spawn = sObjectMgr->GetCreatureData(static_cast<ObjectGuid::LowType>(origin.SpawnId));
+    if (!spawn || !spawn->dbData || spawn->spawnId != origin.SpawnId ||
+        spawn->id != origin.SourceId || spawn->id2 || spawn->id3 ||
+        spawn->mapid != origin.MapId || spawn->spawnMask != 1 ||
+        spawn->phaseMask != 1 || spawn->ScriptId || spawn->poolId ||
+        origin.CreaturePhaseMask != 1 ||
+        !recipient->InSamePhase(origin.CreaturePhaseMask))
+        return std::nullopt;
+
+    auto const* rep = sObjectMgr->GetReputationOnKilEntry(origin.SourceId);
+    if (!rep)
+        return std::nullopt;
+    bool const positiveSlot = (rep->RepFaction1 == destination && rep->RepValue1 > 0 &&
+        (!rep->TeamDependent || originalTeam == TEAM_ALLIANCE)) ||
+        (rep->RepFaction2 == destination && rep->RepValue2 > 0 &&
+        (!rep->TeamDependent || originalTeam == TEAM_HORDE));
+    auto const spawnZone = map->GetZoneId(spawn->phaseMask, spawn->posX, spawn->posY, spawn->posZ);
+    bool const stage8 = sIndividualProgression->hasPassedProgression(recipient, PROGRESSION_PRE_TBC);
+    Outdoor::Facts facts{static_cast<uint32>(origin.SpawnId), origin.SourceId, origin.CreatureZoneId,
+        spawnZone, destination, origin.MapId, origin.InstanceId, origin.Difficulty,
+        team, true, true, true, true, positiveSlot, stage8};
+    if (!Outdoor::Eligible(facts))
+        return std::nullopt;
+
+    SourceEvidence proof;
+    proof.recipient = recipient;
+    proof.origin = origin;
+    proof.primary = primary;
+    proof.destination = destination;
+    proof.incremental = incremental;
+    proof.spillover = spillover;
+    proof.facts.bound = true;
+    proof.facts.eligible = true;
+    proof.facts.era = Policy::Era::Tbc;
+    proof.facts.route = Policy::Route::Ordinary;
+    proof.facts.minimum = 8;
     return proof;
 }
 }

@@ -1,0 +1,47 @@
+// CosmicCuddle: narrow static outdoor reputation source evidence. Draft only.
+#pragma once
+#include <cstdint>
+namespace IndividualProgressionReputationOutdoorPilot
+{
+enum class Team { Alliance, Horde, Other };
+struct Row { std::uint32_t spawn, entry, zone; };
+inline constexpr Row Rows[] = {
+    {25082,18127,3521}, {25083,19402,3521}, {25084,19402,3521}, {25085,19402,3521},
+    {72753,18037,3518}, {72754,18037,3518}, {72755,18065,3518}, {72756,18037,3518},
+    {72757,18037,3518}, {72758,18037,3518}, {72759,18037,3518}, {72760,18037,3518},
+    {72761,18037,3518}, {72762,18037,3518}, {72763,18065,3518}, {72764,18065,3518},
+    {72765,18065,3518}, {72766,18065,3518}, {72767,18065,3518}, {72768,18065,3518},
+    {106855,17136,3518}, {106856,17137,3518}, {106857,17137,3518}, {106858,17137,3518},
+    {106859,17137,3518}, {106860,17137,3518}, {106861,17137,3518}, {106862,17137,3518},
+    {106863,17136,3518}, {106864,17136,3518}, {106865,17136,3518}, {106866,17137,3518},
+    {106867,17136,3518}, {106868,17136,3518}, {106869,17137,3518}, {106870,17137,3518},
+    {106871,17137,3518}
+};
+// Match identity and intended native faction slot only. Caller must establish
+// real static victim, native zone/phase/map, live reward row, stage and entitlement.
+constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t zone,
+    std::uint32_t faction, Team team)
+{
+    if (team != Team::Alliance && team != Team::Horde)
+        return false;
+    for (auto const& row : Rows)
+        if (row.spawn == spawn && row.entry == entry && row.zone == zone)
+            return zone == 3521 ? faction == 970 :
+                faction == (team == Team::Alliance ? 978u : 941u);
+    return false;
+}
+// Native adapter establishes these facts from the original victim and live spawn.
+struct Facts
+{
+    std::uint32_t spawn, entry, zone, spawnZone, faction, map, instance, difficulty;
+    Team team;
+    bool direct, worldMap, exactStatic, phaseCompatible, nativePositiveSlot, stage8;
+};
+constexpr bool Eligible(Facts const& f)
+{
+    return f.map == 530 && f.instance == 0 && f.difficulty == 0 &&
+        f.direct && f.worldMap && f.exactStatic && f.phaseCompatible &&
+        f.nativePositiveSlot && f.stage8 && f.zone != 0 && f.zone == f.spawnZone &&
+        Matches(f.spawn, f.entry, f.zone, f.faction, f.team);
+}
+}

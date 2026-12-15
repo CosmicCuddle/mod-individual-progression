@@ -37,7 +37,8 @@ bool SameOrigin(ReputationRewardContext const& a, ReputationRewardContext const&
         a.CreatureBaseEntry == b.CreatureBaseEntry && a.SummonerCreatureEntry == b.SummonerCreatureEntry &&
         a.CreaturePhaseMask == b.CreaturePhaseMask &&
         a.QuestTurnInCreatureEntry == b.QuestTurnInCreatureEntry &&
-        a.QuestRequiredItemsPresent == b.QuestRequiredItemsPresent;
+        a.QuestRequiredItemsPresent == b.QuestRequiredItemsPresent &&
+        a.CreatureZoneId == b.CreatureZoneId;
 }
 Policy::Access ReadAccess(Player* player)
 {
@@ -141,6 +142,8 @@ Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
     else if (!evidence)
     {
         resolved = ResolveDirectInstanceKill(recipient, origin, primary, destination, incremental, spillover);
+        if (!resolved)
+            resolved = ResolveDirectOutdoorKill(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)
             resolved = ResolveEarlyOwnCityQuest(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)
