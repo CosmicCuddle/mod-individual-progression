@@ -12,6 +12,20 @@ int main()
     {
         check(Quest::Find(row.id,row.faction) == &row);
         check(row.item && row.itemCount && row.turnInCreature);
+        for (unsigned slot = 0; slot < 6; ++slot)
+        {
+            Id item = slot == 0 ? row.item : slot == 1 ? row.secondItem : 0u;
+            Id count = slot == 0 ? row.itemCount : slot == 1 ? row.secondItemCount : 0u;
+            check(Quest::MatchesItemSlot(row,slot,item,count));
+            check(!Quest::MatchesItemSlot(row,slot,item+1,count));
+            check(!Quest::MatchesItemSlot(row,slot,item,count+1));
+            if (item)
+            {
+                check(!Quest::MatchesItemSlot(row,slot,0,0));
+                check(!Quest::MatchesItemSlot(row,slot,item,count-1));
+            }
+        }
+        check(!Quest::MatchesItemSlot(row,6,0,0));
         for (Id map : {530u,0u})
         for (Id zone : {row.zone,0u})
         for (Id level : {row.minLevel-1,row.minLevel,80u})
@@ -24,7 +38,7 @@ int main()
         {
             bool expected = map == 530 && zone == row.zone && level >= row.minLevel && race != 0 &&
                 (!row.raceMask || (race & row.raceMask)) && (team == 946 || team == 947) &&
-                (row.faction != 947 || team == 947) && complete && logged && present && giver == row.turnInCreature;
+                ((row.faction != 946 && row.faction != 947) || team == row.faction) && complete && logged && present && giver == row.turnInCreature;
             check(Quest::MatchesRecipient(row,map,zone,level,race,team,complete,logged,{},present,giver) == expected);
         }
         for (unsigned stage = 0; stage <= 19; ++stage)
@@ -43,6 +57,6 @@ int main()
             check(result.rate == (expected ? 1.0 : 0.0));
         }
     }
-    check(Quest::Rows.size() == 13 && Quest::ItemRows.size() == 3);
+    check(Quest::Rows.size() == 13 && Quest::ItemRows.size() == 9);
     std::cout << checks << " item quest checks passed\n";
 }

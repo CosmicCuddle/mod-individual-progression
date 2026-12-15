@@ -12,6 +12,7 @@ struct Row
     std::array<std::int32_t, 4> targets;
     std::array<Id, 4> counts;
     Id item = 0, itemCount = 0, turnInCreature = 0;
+    Id secondItem = 0, secondItemCount = 0;
 };
 constexpr std::array<Row, 13> Rows{{
     {9385,946,3483,1101,63,60,{16934,0,0,0},{10,0,0,0}},
@@ -29,11 +30,25 @@ constexpr std::array<Row, 13> Rows{{
     {10920,935,3519,0,65,63,{18467,0,0,0},{20,0,0,0}}
 }};
 // Separate item-source pilot, using pre-consumption evidence from Core.
-constexpr std::array<Row, 3> ItemRows{{
+constexpr std::array<Row, 9> ItemRows{{
+    {9345,947,3483,690,61,58,{0,0,0,0},{0,0,0,0},23205,12,16858},
+    {10055,946,3483,1101,61,58,{0,0,0,0},{0,0,0,0},25912,8,21209,25911,8},
+    {10058,946,3483,1101,61,58,{0,0,0,0},{0,0,0,0},25938,1,16825},
+    {10086,947,3483,690,61,58,{0,0,0,0},{0,0,0,0},25912,8,21283,25911,8},
+    {10348,933,3523,0,69,67,{0,0,0,0},{0,0,0,0},29474,15,20810},
+    {10847,1011,3519,0,62,62,{0,0,0,0},{0,0,0,0},25638,1,22292,25642,1},
     {10265,933,3523,0,69,67,{0,0,0,0},{0,0,0,0},28829,1,19880},
     {10290,933,3523,0,70,68,{0,0,0,0},{0,0,0,0},29163,4,20067},
     {10450,947,3483,690,60,58,{0,0,0,0},{0,0,0,0},30327,12,21256}
 }};
+// Match every native item slot, including unused slots, against the reviewed row.
+constexpr bool MatchesItemSlot(Row const& row, unsigned slot, Id item, Id count)
+{
+    if (slot >= 6)
+        return false;
+    return item == (slot == 0 ? row.item : slot == 1 ? row.secondItem : 0u) &&
+        count == (slot == 0 ? row.itemCount : slot == 1 ? row.secondItemCount : 0u);
+}
 constexpr Row const* Find(Id id, Id faction)
 {
     for (auto const& row : Rows)

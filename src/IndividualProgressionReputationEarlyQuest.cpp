@@ -170,9 +170,9 @@ std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
     if (!std::equal(row->targets.begin(), row->targets.end(), std::begin(quest->RequiredNpcOrGo)) ||
         !std::equal(row->counts.begin(), row->counts.end(), std::begin(quest->RequiredNpcOrGoCount)))
         return std::nullopt;
+    static_assert(QUEST_ITEM_OBJECTIVES_COUNT == 6, "REP quest item layout changed");
     for (unsigned i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
-        if (quest->RequiredItemId[i] != (i == 0 ? row->item : 0u) ||
-            quest->RequiredItemCount[i] != (i == 0 ? row->itemCount : 0u))
+        if (!Reviewed::MatchesItemSlot(*row, i, quest->RequiredItemId[i], quest->RequiredItemCount[i]))
             return std::nullopt;
 
     uint16 const slot = recipient->FindQuestSlot(row->id);
