@@ -223,7 +223,9 @@ void IndividualProgression::UpdateAccountReputation(uint32 factionId, uint32 acc
     {
         uint32 addRep = newRep - curRep;
 
-        player->GetReputationMgr().ModifyReputation(sFactionStore.LookupEntry(factionId), addRep);
+        // Account sharing has no verified original quest/kill/spell provenance.
+        ReputationRewardContext context{ReputationRewardKind::AccountSharing, 0, factionId};
+        player->GetReputationMgr().ModifyReputationWithContext(sFactionStore.LookupEntry(factionId), addRep, context);
         // ChatHandler(player->GetSession()).PSendSysMessage("Reputation with {} increased by {}.", factionName, addRep);
     }
 }
