@@ -171,7 +171,8 @@ std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
         !std::equal(row->counts.begin(), row->counts.end(), std::begin(quest->RequiredNpcOrGoCount)))
         return std::nullopt;
     for (unsigned i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
-        if (quest->RequiredItemId[i] || quest->RequiredItemCount[i])
+        if (quest->RequiredItemId[i] != (i == 0 ? row->item : 0u) ||
+            quest->RequiredItemCount[i] != (i == 0 ? row->itemCount : 0u))
             return std::nullopt;
 
     uint16 const slot = recipient->FindQuestSlot(row->id);
@@ -184,7 +185,8 @@ std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
     uint32 const teamFaction = team == TEAM_ALLIANCE ? 946u : (team == TEAM_HORDE ? 947u : 0u);
     if (!Reviewed::MatchesRecipient(*row, recipient->GetMapId(), recipient->GetZoneId(),
         recipient->GetLevel(), recipient->getRaceMask(), teamFaction,
-        recipient->GetQuestStatus(row->id) == QUEST_STATUS_COMPLETE, true, counters))
+        recipient->GetQuestStatus(row->id) == QUEST_STATUS_COMPLETE, true, counters,
+        origin.QuestRequiredItemsPresent, origin.QuestTurnInCreatureEntry))
         return std::nullopt;
 
     // Core's normal turn-in checks remain authoritative. This only classifies

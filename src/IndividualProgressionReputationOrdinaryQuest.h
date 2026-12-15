@@ -11,6 +11,7 @@ struct Row
     Id id, faction, zone, raceMask, level, minLevel;
     std::array<std::int32_t, 4> targets;
     std::array<Id, 4> counts;
+    Id item = 0, itemCount = 0, turnInCreature = 0;
 };
 constexpr std::array<Row, 13> Rows{{
     {9385,946,3483,1101,63,60,{16934,0,0,0},{10,0,0,0}},
@@ -27,20 +28,32 @@ constexpr std::array<Row, 13> Rows{{
     {10878,1011,3519,0,63,62,{21661,21902,21907,0},{8,4,2,0}},
     {10920,935,3519,0,65,63,{18467,0,0,0},{20,0,0,0}}
 }};
+// Separate item-source pilot, using pre-consumption evidence from Core.
+constexpr std::array<Row, 3> ItemRows{{
+    {10265,933,3523,0,69,67,{0,0,0,0},{0,0,0,0},28829,1,19880},
+    {10290,933,3523,0,70,68,{0,0,0,0},{0,0,0,0},29163,4,20067},
+    {10450,947,3483,690,60,58,{0,0,0,0},{0,0,0,0},30327,12,21256}
+}};
 constexpr Row const* Find(Id id, Id faction)
 {
     for (auto const& row : Rows)
         if (row.id == id && row.faction == faction)
             return &row;
+    for (auto const& row : ItemRows)
+        if (row.id == id && row.faction == faction)
+            return &row;
     return nullptr;
 }
 constexpr bool MatchesRecipient(Row const& row, Id map, Id zone, Id level, Id raceMask,
-    Id teamFaction, bool completed, bool logged, std::array<Id,4> const& counters)
+    Id teamFaction, bool completed, bool logged, std::array<Id,4> const& counters,
+    bool itemsPresent = false, Id turnInCreature = 0)
 {
     if (map != 530 || zone != row.zone || level < row.minLevel || !raceMask ||
         (row.raceMask && !(raceMask & row.raceMask)) ||
         (teamFaction != 946 && teamFaction != 947) ||
         ((row.faction == 946 || row.faction == 947) && teamFaction != row.faction) || !completed || !logged)
+        return false;
+    if (row.item && (!itemsPresent || turnInCreature != row.turnInCreature))
         return false;
     for (unsigned i = 0; i < row.counts.size(); ++i)
         if (counters[i] < row.counts[i])
