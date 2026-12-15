@@ -67,6 +67,16 @@ inline constexpr FactionRange FurtherOrdinaryRanges[] = {
     {69444,69463,19422,3483,946,947},
     {70588,70610,19734,3521,970,0},
 };
+// Reviewed Zangarmarsh linked-combat static sources; native AI is unchanged.
+inline constexpr FactionRange LinkedCombatRanges[] = {
+    {63950,63969,18086,3521,942,0},
+    {63997,64047,18089,3521,942,0},
+    {64262,64300,18122,3521,942,0},
+    {64301,64368,18123,3521,942,0},
+    {140716,140716,18123,3521,942,0},
+    {71083,71104,19946,3521,942,0},
+    {71536,71566,20088,3521,942,0},
+};
 // Match identity and intended native faction slot only. Caller must establish
 // real static victim, native zone/phase/map, live reward row, stage and entitlement.
 constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t zone,
@@ -91,6 +101,9 @@ constexpr bool Matches(std::uint32_t spawn, std::uint32_t entry, std::uint32_t z
     for (auto const& range : FurtherOrdinaryRanges)
         if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
             return faction != 0 && faction == (team == Team::Horde && range.horde ? range.horde : range.alliance);
+    for (auto const& range : LinkedCombatRanges)
+        if (spawn >= range.first && spawn <= range.last && entry == range.entry && zone == range.zone)
+            return faction == 942;
     return false;
 }
 // Native adapter establishes these facts from the original victim and live spawn.
