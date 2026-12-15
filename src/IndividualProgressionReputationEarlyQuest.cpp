@@ -1,6 +1,7 @@
 // CosmicCuddle: early own-city quest source evidence pilot, deliberately unregistered.
 // Reviewed exact IDs from owner-supplied world export; remaining sources unresolved.
 #include "IndividualProgressionReputation.h"
+#include "IndividualProgressionReputationOrdinaryQuest.h"
 #include "IndividualProgression.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -132,6 +133,74 @@ std::optional<SourceEvidence> ResolveEarlyOwnCityQuest(Player* recipient,
     proof.facts.earlyRaceAuthorized = true;
     proof.facts.era = Policy::Era::Tbc;
     proof.facts.route = Policy::Route::EarlyOwnCity;
+    return proof;
+}
+
+std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover)
+{
+    namespace Reviewed = IndividualProgressionReputationOrdinaryQuest;
+    if (!recipient || !recipient->IsInWorld() || !recipient->GetSession() ||
+        !incremental || spillover || origin.Kind != ReputationRewardKind::Quest ||
+        origin.OriginalFaction != primary || primary != destination)
+        return std::nullopt;
+    auto const* row = Reviewed::Find(origin.SourceId, destination);
+    if (!row)
+        return std::nullopt;
+
+    Quest const* quest = sObjectMgr->GetQuestTemplate(row->id);
+    if (!quest || quest->GetQuestId() != row->id || quest->GetZoneOrSort() != 3483 ||
+        quest->GetQuestMethod() != 2 || quest->GetFlags() != 136 || quest->IsRepeatable() ||
+        quest->GetQuestLevel() != int32(row->level) || quest->GetMinLevel() != row->minLevel ||
+        quest->GetMaxLevel() != 0 || quest->GetAllowableRaces() != row->raceMask ||
+        quest->GetRequiredClasses() || quest->GetPrevQuestId() || quest->GetExclusiveGroup() ||
+        quest->GetBreadcrumbForQuestId() || quest->GetRequiredSkill() ||
+        quest->GetRequiredMinRepFaction() || quest->GetRequiredMaxRepFaction() ||
+        quest->GetRepObjectiveFaction() || quest->GetRepObjectiveFaction2() ||
+        quest->GetPlayersSlain() || quest->GetTimeAllowed() || quest->GetSrcItemId() ||
+        quest->GetSrcSpell())
+        return std::nullopt;
+    static_assert(QUEST_REPUTATIONS_COUNT == 5, "REP quest reward slot layout changed");
+    for (unsigned i = 0; i < QUEST_REPUTATIONS_COUNT; ++i)
+        if (quest->RewardFactionId[i] != (i == 0 ? destination : 0u) ||
+            quest->RewardFactionValueId[i] != (i == 0 ? 5 : 0) ||
+            quest->RewardFactionValueIdOverride[i] != 0)
+            return std::nullopt;
+    if (!std::equal(row->targets.begin(), row->targets.end(), std::begin(quest->RequiredNpcOrGo)) ||
+        !std::equal(row->counts.begin(), row->counts.end(), std::begin(quest->RequiredNpcOrGoCount)))
+        return std::nullopt;
+    for (unsigned i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+        if (quest->RequiredItemId[i] || quest->RequiredItemCount[i])
+            return std::nullopt;
+
+    uint16 const slot = recipient->FindQuestSlot(row->id);
+    if (slot >= MAX_QUEST_LOG_SIZE || recipient->GetQuestSlotQuestId(slot) != row->id)
+        return std::nullopt;
+    std::array<Reviewed::Id, 4> counters{};
+    for (uint8 i = 0; i < counters.size(); ++i)
+        counters[i] = recipient->GetQuestSlotCounter(slot, i);
+    auto const team = recipient->GetTeamId(true);
+    uint32 const teamFaction = team == TEAM_ALLIANCE ? 946u : (team == TEAM_HORDE ? 947u : 0u);
+    if (!Reviewed::MatchesRecipient(*row, recipient->GetMapId(), recipient->GetZoneId(),
+        recipient->GetLevel(), recipient->getRaceMask(), teamFaction,
+        recipient->GetQuestStatus(row->id) == QUEST_STATUS_COMPLETE, true, counters))
+        return std::nullopt;
+
+    // Core's normal turn-in checks remain authoritative. This only classifies
+    // the reputation source; effective stage and entitlement are checked separately.
+    SourceEvidence proof;
+    proof.recipient = recipient;
+    proof.origin = origin;
+    proof.primary = primary;
+    proof.destination = destination;
+    proof.incremental = incremental;
+    proof.spillover = spillover;
+    proof.facts.bound = true;
+    proof.facts.eligible = true;
+    proof.facts.era = Policy::Era::Tbc;
+    proof.facts.route = Policy::Route::Ordinary;
+    proof.facts.minimum = 8;
     return proof;
 }
 }

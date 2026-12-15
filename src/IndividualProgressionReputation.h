@@ -35,6 +35,10 @@ std::optional<SourceEvidence> ResolveClothDonation(Player* recipient,
 std::optional<SourceEvidence> ResolveVanillaCityQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
     bool incremental, bool spillover);
+// Reviewed ordinary Outland kill quests with actual log objective counters.
+std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover);
 // Publish both trial settings together, including on config reload.
 // False reports an invalid rate; the published rate then uses 0.75.
 bool ConfigureTrial(bool balance, double cityQuestRate);

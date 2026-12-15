@@ -145,6 +145,8 @@ Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
             resolved = ResolveClothDonation(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)
             resolved = ResolveVanillaCityQuest(recipient, origin, primary, destination, incremental, spillover);
+        if (!resolved)
+            resolved = ResolveOrdinaryOutlandQuest(recipient, origin, primary, destination, incremental, spillover);
         if (resolved)
             evidence = &*resolved;
     }
