@@ -202,6 +202,14 @@ IndividualProgression.PaidExpansion.GrandfatherStage13 = 0
 #
 IndividualProgression.PaidExpansion.VendorName = "Chronomancer Vezrath"
 
+# IndividualProgression.PersonalXPAwardCap.Enable
+#        Optional matched Core API: cap a single multi-level XP award at the
+#        existing individual progression ceiling (60/70), or configured bot
+#        cap. Never raises global/trial caps. Default OFF pending native and
+#        gameplay validation. Does not alter current character levels or grant
+#        expansion access. Requires a Core advertising the XP award cap API.
+IndividualProgression.PersonalXPAwardCap.Enable = 0
+
 # IndividualProgression.VanillaPowerAdjustment
 #
 #        Description: Adjustment to player's attack power before completing Vanilla content and opening the Dark Portal
