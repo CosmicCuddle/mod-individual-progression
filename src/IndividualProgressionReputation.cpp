@@ -147,6 +147,8 @@ Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
         if (!resolved)
             resolved = ResolveDirectOutdoorKill(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)
+            resolved = ResolveNormalSkyguardKill(recipient, origin, primary, destination, incremental, spillover);
+        if (!resolved)
             resolved = ResolveEarlyOwnCityQuest(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)
             resolved = ResolveClothDonation(recipient, origin, primary, destination, incremental, spillover);

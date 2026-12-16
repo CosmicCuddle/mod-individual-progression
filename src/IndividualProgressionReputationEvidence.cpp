@@ -4,6 +4,7 @@
 #include "IndividualProgressionReputationOrdinaryDungeon.h"
 #include "IndividualProgressionReputationBlackMorass.h"
 #include "IndividualProgressionReputationOutdoorPilot.h"
+#include "IndividualProgressionReputationNormalSkyguard.h"
 #include "IndividualProgression.h"
 #include "CreatureData.h"
 #include "Map.h"
@@ -204,6 +205,47 @@ std::optional<SourceEvidence> ResolveDirectOutdoorKill(Player* recipient,
         spawnZone, destination, origin.MapId, origin.InstanceId, origin.Difficulty,
         team, true, true, true, true, positiveSlot, stage8, origin.NativeCreatureKillCredit};
     if (!Outdoor::Eligible(facts))
+        return std::nullopt;
+
+    SourceEvidence proof;
+    proof.recipient = recipient;
+    proof.origin = origin;
+    proof.primary = primary;
+    proof.destination = destination;
+    proof.incremental = incremental;
+    proof.spillover = spillover;
+    proof.facts.bound = true;
+    proof.facts.eligible = true;
+    proof.facts.era = Policy::Era::Tbc;
+    proof.facts.route = Policy::Route::Ordinary;
+    proof.facts.minimum = 8;
+    return proof;
+}
+
+std::optional<SourceEvidence> ResolveNormalSkyguardKill(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover)
+{
+    namespace Normal = IndividualProgressionReputationNormalSkyguard;
+    if (!recipient || !recipient->IsInWorld() || origin.Kind != ReputationRewardKind::Creature ||
+        !origin.SummonOrigin.spell || primary != 1031 || destination != 1031 ||
+        origin.OriginalFaction != primary || !incremental || spillover)
+        return std::nullopt;
+
+    auto const* rep = sObjectMgr->GetReputationOnKilEntry(origin.SourceId);
+    bool const nativeRow = rep && rep->RepFaction1 == 1031 && rep->RepFaction2 == 0 &&
+        rep->RepValue1 == 100.0f && rep->RepValue2 == 0.0f &&
+        rep->ReputationMaxCap1 == REP_EXALTED && rep->ReputationMaxCap2 == 0 &&
+        !rep->IsTeamAward1 && !rep->IsTeamAward2 && !rep->TeamDependent;
+    bool const stage8 = sIndividualProgression->hasPassedProgression(recipient, PROGRESSION_PRE_TBC);
+    Normal::Facts facts{origin.SourceId, origin.CreatureBaseEntry, origin.MapId,
+        origin.InstanceId, origin.Difficulty, origin.CreatureZoneId, primary, destination,
+        origin.SpawnId, incremental && !spillover, origin.HasCreatureLocation,
+        origin.NativeCreatureKillCredit, stage8, nativeRow};
+    // The native KillRewarder has already selected the recipient (including
+    // corpse-distance credit). Do not impose an additional recipient phase,
+    // quest, level or reagent requirement.
+    if (!Normal::Matches(facts, origin.SummonOrigin))
         return std::nullopt;
 
     SourceEvidence proof;
