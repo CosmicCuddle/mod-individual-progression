@@ -1335,3 +1335,13 @@ Focused native tests require every completeness family independently, exercise t
 | Risks | Multiple-worker save ordering, stale login, ambiguous commit, commissioning and legacy dispositions remain unresolved. See [reconciliation report](ALT_PROGRESSION_PAID_RECEIPT_RECONCILIATION_2026-12-16.md). No DBC changes. |
 | Tests | Imported test sources only; not compiled/run on current branch. No native compilation authorized. |
 | Rollback | Before merge, abandon isolated branch; no SQL updates or migrations applied; preserve #184 and all existing data. |
+
+## Character Services alt progression — travel and tariff policy (2026-12-16)
+
+| Field | Record |
+|---|---|
+| Intended behaviour | 50g per-character travel visibility for five approved entries only, verified reference raw6+; Vanilla next/complete tariff through raw7, +15% for >=2 steps, standalone 2500g/7500g expansion prices. |
+| Owning component | IP pure `IndividualProgressionAltTravelPolicy.h` and `IndividualProgressionAltTariffPolicy.h`; deferred test sources. |
+| Dependencies | Trusted IP reference and provenance, confirmed per-viewer receipt, checked native faction/visibility, quote/transaction contract. Core personal cap and quest reward parity pending. |
+| Status | Isolated source only. No runtime callers, no schema/config/DBC changes; no tests compiled/run. See [integration checkpoint](ALT_PROGRESSION_TRAVEL_AND_XP_2026-12-16.md). |
+| Risks / rollback | Do not reuse catch-up-only reference filter for travel; do not override shared scripts or learned taxi masks. Preserve confirmed reads when sales disabled. Abandon branch before merge; no live data affected. |
