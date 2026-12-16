@@ -59,6 +59,10 @@ std::optional<SourceEvidence> ResolveSkyguardQuest(Player* recipient,
 std::optional<SourceEvidence> ResolveSkyguardExtendedQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
     bool incremental, bool spillover);
+// Reviewed NPC-backed Netherwing quest rewards, including egg turn-ins.
+std::optional<SourceEvidence> ResolveNetherwingQuest(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover);
 // Reviewed scripted escort completion rewards.
 std::optional<SourceEvidence> ResolveMurkbloodEscortQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
