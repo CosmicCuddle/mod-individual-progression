@@ -7,10 +7,10 @@ int main()
     unsigned checks=0;
     for (auto const& r : Rows)
     {
-        bool items=false, dual=false;
+        bool items=false, skyguard=false, ogrila=false;
         for (auto n:r.itemCounts) items |= n!=0;
-        for (auto id:r.factions) dual |= id==1038;
-        bool const unlogged=r.id==11006 || r.id==11074;
+        for (auto id:r.factions) { skyguard |= id==1031; ogrila |= id==1038; }
+        bool const unlogged=r.id==11006 || r.id==11074 || r.id==11027;
         assert(ItemOnlyUnlogged(r)==unlogged); ++checks;
         for (auto dest:{1031u,1038u,72u})
             for (unsigned f=0; f<4096; ++f)
@@ -21,7 +21,7 @@ int main()
                 if (!(f&2048)) facts.counters.fill(0);
                 bool counters=true;
                 for (auto n:r.counts) if (n && !(f&2048)) counters=false;
-                bool expected=(f&1663)==1663 && (dest==1031 || (dual && dest==1038)) &&
+                bool expected=(f&1663)==1663 && ((skyguard && dest==1031) || (ogrila && dest==1038)) &&
                     (unlogged || bool(f&128)) && (!items || bool(f&256)) && counters;
                 assert(Matches(facts)==expected); ++checks;
             }
@@ -34,5 +34,19 @@ int main()
             }
     }
     assert(!Find(11072)); ++checks;
+    // The method-zero one-time turn-in is not an unlogged repeatable.
+    auto const* darkrune=Find(11060);
+    assert(darkrune && !ItemOnlyUnlogged(*darkrune)); ++checks;
+    Facts oneTime{11060,1038,1038,23300,530,1,1,true,false,true,true,true,{}};
+    assert(!Matches(oneTime)); ++checks;
+    oneTime.logged=true;
+    assert(Matches(oneTime)); ++checks;
+    // Ensure all intended definitions are present exactly once.
+    for (unsigned id : {11009u,11025u,11027u,11030u,11051u,11060u,11061u,11079u,11080u,11091u})
+    {
+        unsigned count=0;
+        for (auto const& r:Rows) if (r.id==id) ++count;
+        assert(count==1); ++checks;
+    }
     std::cout<<checks<<" assertions passed\n";
 }
