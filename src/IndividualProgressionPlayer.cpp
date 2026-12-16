@@ -298,6 +298,37 @@ public:
         }
     }
 
+#if defined(COSMIC_PLAYER_XP_AWARD_CAP_API_VERSION) && COSMIC_PLAYER_XP_AWARD_CAP_API_VERSION >= 1
+    uint32 GetPlayerXPAwardLevelCap(Player* player, uint32 maxLevel) override
+    {
+        // This optional adapter supplements (does not replace) OnPlayerGiveXP.
+        // Keep disabled until the matched Core and gameplay parity are approved.
+        if (!sIndividualProgression->enabled || !player || !player->IsInWorld() ||
+            !player->GetSession() ||
+            !sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable", false))
+            return maxLevel;
+
+        if (sIndividualProgression->isExcludedAccount(player))
+            return maxLevel;
+
+        if (sIndividualProgression->isBotAccount(player))
+        {
+            auto const botCap = sIndividualProgression->BotAccountsMaxLevel;
+            return botCap > 0 ? std::min(maxLevel, static_cast<uint32>(botCap)) : maxLevel;
+        }
+
+        // Reuse the existing IP progression/limit semantics, including paid
+        // effective stage when that feature is active. TBC payment at raw7
+        // alone does not satisfy PRE_TBC; unpaid KJ effective12 stays at 70.
+        if (!sIndividualProgression->hasPassedProgression(player, PROGRESSION_PRE_TBC))
+            return std::min(maxLevel, uint32(60));
+        if (!sIndividualProgression->hasPassedProgression(player, PROGRESSION_TBC_TIER_5))
+            return std::min(maxLevel, uint32(70));
+
+        return maxLevel;
+    }
+#endif
+
     void OnPlayerGiveXP(Player* player, uint32& amount, Unit* /*victim*/, uint8 xpSource) override
     {
         if (!sIndividualProgression->enabled || !player || !player->IsInWorld() || !amount)
