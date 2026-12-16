@@ -54,6 +54,7 @@ namespace AltSessionHarness
             " LEFT JOIN harness_alt_lease_release t ON t.epoch=e.epoch AND t.guid=e.guid AND t.account_id=e.account_id"
             " WHERE BINARY DATABASE()=BINARY 'ip_paid_harness' AND o.buyer_guid={} AND o.operation_id={}"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.buyer_guid=o.buyer_guid)"
+            " AND NOT EXISTS (SELECT 1 FROM harness_alt_lease_epoch newer WHERE newer.guid=e.guid AND newer.epoch>e.epoch)"
             " AND ((l.epoch=e.epoch AND l.account_id=e.account_id AND t.epoch IS NULL)"
             " OR (l.epoch IS NULL AND t.epoch=e.epoch))",guid,operation);
         if (!result || result->GetRowCount()!=1) return std::nullopt;
@@ -84,7 +85,8 @@ namespace AltSessionHarness
             StringFormat("NOT EXISTS (SELECT 1 FROM harness_alt_effect WHERE operation_id={})"
                 " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone WHERE operation_id={})",
                 p.quote.operationId,p.quote.operationId);
-        return ExactReservationFence(p.owner,p.reservedRevision,p.quote)+" AND "+
+        return StringFormat("NOT EXISTS (SELECT 1 FROM harness_alt_lease_epoch WHERE guid={} AND epoch>{})",
+            p.owner.guid,p.quote.sessionEpoch)+" AND "+ExactReservationFence(p.owner,p.reservedRevision,p.quote)+" AND "+
             ExactResolution(p,r.outcome)+" AND "+ClearOperation(p.owner)+" AND "+evidence+
             " AND "+H::SnapshotPredicate(committed?*after:p.before);
     }
