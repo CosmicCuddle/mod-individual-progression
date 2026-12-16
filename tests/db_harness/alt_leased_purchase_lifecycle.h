@@ -56,12 +56,13 @@ namespace AltSessionHarness
         P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch,
         bool injectFailure = false)
     {
-        if (!ValidLeaseQuote(o,reservedRevision,q) || !epoch || !P::ExpectedAfter(q,before,epoch))
+        if (!ValidLeaseQuote(o,reservedRevision,q) || reservedRevision < 2 || !epoch || !P::ExpectedAfter(q,before,epoch))
             throw std::invalid_argument("invalid leased purchase");
         auto tx = CharacterDatabase.BeginTransaction();
         AdvanceExact(tx,o,q,reservedRevision,6);
         H::AssertInTransaction(tx,q.operationId,7,
-            OwnedActive(o,reservedRevision+1)+" AND "+H::ReservationPredicate(q,before,epoch));
+            OwnedActive(o,reservedRevision+1)+" AND "+H::ReservationPredicate(q,before,epoch)+
+            " AND "+ExactReservationFence(o,reservedRevision,q));
         H::BuildPurchase(q,before,epoch)(tx);
         H::AssertInTransaction(tx,q.operationId,8,ExactNewProvenance(q));
         tx->Append(StringFormat("INSERT INTO harness_alt_effect(operation_id,buyer_guid,account_id,"
@@ -84,7 +85,7 @@ namespace AltSessionHarness
         std::uint32_t epoch, P::Outcome outcome, bool fixtureMemoryRecovered)
     {
         auto after = P::ExpectedAfter(q,before,epoch);
-        if (!ValidLeaseQuote(o,reservedRevision,q) || !epoch || !after || !fixtureMemoryRecovered ||
+        if (!ValidLeaseQuote(o,reservedRevision,q) || reservedRevision < 2 || !epoch || !after || !fixtureMemoryRecovered ||
             (outcome != P::Outcome::VerifiedCommit && outcome != P::Outcome::VerifiedNoEffect))
             throw std::invalid_argument("incomplete fixture recovery");
         bool const committed = outcome == P::Outcome::VerifiedCommit;
@@ -97,7 +98,7 @@ namespace AltSessionHarness
                 q.operationId,q.operationId);
         H::AssertInTransaction(tx,q.operationId,21,
             H::ReservationPredicate(q,before,epoch)+" AND "+OwnedActive(o,current+1)+" AND "+
-            proof+" AND "+H::SnapshotPredicate(committed ? *after : before));
+            proof+" AND "+ExactReservationFence(o,reservedRevision,q)+" AND "+H::SnapshotPredicate(committed ? *after : before));
         // Fixture write_fence is lease epoch; write_sequence for rejected
         // records is the recovery revision, NOT a fabricated effect revision.
         tx->Append(StringFormat("INSERT INTO ip_alt_resolution(operation_id,buyer_guid,outcome,"
