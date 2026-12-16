@@ -6,6 +6,7 @@
 #if defined(COSMIC_REP_CAPITAL_HOOK_VERSION) && COSMIC_REP_CAPITAL_HOOK_VERSION >= 1
 #include "IndividualProgressionReputationVanillaQuestData.h"
 #include "IndividualProgressionCapitalClassicGrey.h"
+#include "IndividualProgressionCapitalGreyExceptions.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "QuestDef.h"
@@ -40,6 +41,13 @@ bool ReviewedVanilla(uint32 id, uint32 destination)
     if (!quest || quest->GetQuestId() != id || quest->GetQuestLevel() <= 0 || quest->GetQuestLevel() > 60)
         return false;
     static_assert(QUEST_REPUTATIONS_COUNT == 5, "REP quest reward slot layout changed");
+    namespace Exceptions = IndividualProgressionCapitalGreyExceptions;
+    std::array<Exceptions::Reward, 5> rewards{};
+    for (std::size_t i = 0; i < rewards.size(); ++i)
+        rewards[i] = {quest->RewardFactionId[i], quest->RewardFactionValueId[i], quest->RewardFactionValueIdOverride[i]};
+    if (Exceptions::Matches(id, quest->GetTitle(), quest->GetQuestLevel(),
+            quest->GetZoneOrSort(), destination, rewards))
+        return true;
     namespace Classic = IndividualProgressionCapitalClassicGrey;
     if (quest->GetQuestLevel() <= 51)
     {
