@@ -25,7 +25,7 @@ int main()
                 static_cast<std::uint8_t>(i + 1), true, flags & 2048, flags & 4096, flags & 8192);
             if (flags & 16384) { o.reagents.Begin(); o.reagents.Record(32620, 10, 20, 10); }
             if (!(flags & 32768)) o.skullPile.action = 0;
-            bool expected = (flags & 43007) == 43007;
+            bool expected = (flags & 42751) == 42751;
             assert(Matches(f, o) == expected); ++checks;
         }
         Facts f{entries[i], entries[i], 530, 0, 0, 3519, 1031, 1031, 0, true, true, true, true, true};
@@ -33,6 +33,9 @@ int main()
         o.skullPile = ObserveSkullPile(spells[i], 185913, 530, 3519, 1,
             static_cast<std::uint8_t>(i + 1), true, false, false, true);
         assert(Matches(f, o)); ++checks;
+        auto boundary = f; boundary.victimZone = 3520; assert(Matches(boundary, o)); ++checks;
+        boundary.victimZone = 0; assert(Matches(boundary, o)); ++checks;
+        auto wrongBirth = o; wrongBirth.zone = 3520; assert(!Matches(f, wrongBirth)); ++checks;
         auto bad = o; bad.spell = 41004; assert(!Matches(f, bad)); ++checks;
         bad = o; bad.skullPile.entry = 185928; assert(!Matches(f, bad)); ++checks;
         bad = o; bad.skullPile.altarGuid = 0; assert(!Matches(f, bad)); ++checks;

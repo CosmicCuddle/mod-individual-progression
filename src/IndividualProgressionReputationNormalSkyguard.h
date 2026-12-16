@@ -14,9 +14,11 @@ struct Facts
 constexpr bool Matches(Facts const& f, CreatureSummonReputation::Origin const& o)
 {
     if (!f.direct || !f.located || !f.nativeKill || !f.stage8 || !f.nativeRow ||
-        f.instance || f.difficulty || f.victimZone != 3519 ||
+        f.instance || f.difficulty ||
         f.primary != 1031 || f.destination != 1031)
         return false;
+    // The actual summon birth zone is verified by ForNativeKill; current
+    // victim zone is diagnostic only, as for Terokk and Murkblood.
     auto const captured = CreatureSummonReputation::ForNativeKill(o, f.nativeKill,
         f.source, f.victim, f.map, f.spawn);
     if (!captured.spell)
