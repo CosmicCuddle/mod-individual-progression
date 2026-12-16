@@ -1417,3 +1417,13 @@ Focused native tests require every completeness family independently, exercise t
 | Dependencies | Matched Core checked transaction branch b5eb7d8a, disposable MySQL8 schemas, exclusive fixture ownership. |
 | Status / risks | Source only, no native execution; simulated memory proof, no production takeover, actual crash or writer coverage. See [checkpoint](ALT_PROGRESSION_RESTART_READBACK_2026-12-16.md). |
 | Rollback | Isolated fixture only, no deployed changes. |
+
+## Character Services alt progression — interrupted recovery fixture (2026-12-16)
+
+| Field | Record |
+|---|---|
+| Intended behaviour | Recover exact resolved operation and retired lease after interruption; never infer success from absent pending row or replay payment. |
+| Owning component | IP tests/db_harness/alt_resolved_restart_readback.h, shared decoder and restart harness. |
+| Dependencies | Checked Core transaction API, disposable lease/effect schema, exclusive harness owner. |
+| Status / risks | Source only; no production takeover or live memory proof, no native tests. See [checkpoint](ALT_PROGRESSION_INTERRUPTED_RECOVERY_2026-12-16.md). |
+| Rollback | Isolated fixture, no live state. |
