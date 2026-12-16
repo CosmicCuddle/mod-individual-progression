@@ -1,0 +1,117 @@
+// Deferred two-process fixture; no native build or DB execution approved.
+// Run seed then recover in separate processes on a fresh disposable database.
+// Previous seed must have exited and no other process may own the fixtures.
+// This tests durable readback, not a real crash, network loss or live takeover.
+#include "alt_leased_restart_readback.h"
+#include "MySQLThreading.h"
+#include <cstdio>
+#include <sstream>
+#include <vector>
+
+using namespace AltSessionHarness;
+static unsigned failures=0;
+static bool Check(bool ok,char const* text)
+{
+    std::printf("%s: %s\n",ok?"PASS":"FAIL",text);
+    if (!ok) ++failures;
+    return ok;
+}
+static bool SafeConnection(std::string const& connection)
+{
+    std::istringstream in(connection);
+    std::vector<std::string> fields;
+    std::string field;
+    while (std::getline(in,field,';')) fields.push_back(field);
+    return fields.size()==5 && fields[0]=="127.0.0.1" &&
+        fields[2]=="harness" && fields[4]=="ip_paid_harness";
+}
+static bool Predicate(std::string const& sql)
+{
+    auto r=CharacterDatabase.Query("SELECT IF(({}),1,0)",sql);
+    return r && r->Fetch()[0].Get<uint32>()==1;
+}
+static bool Execute(CharacterDatabaseTransaction tx)
+{
+    // Blocking future only in the disposable executable.
+    return CharacterDatabase.AsyncCommitTransactionOnce(std::move(tx)).m_future.get();
+}
+static void Seed(std::uint32_t guid,bool commit)
+{
+    constexpr uint32_t epoch=1800000000;
+    Owner owner{guid,1,commit?"00000000000000000000000000000114":"00000000000000000000000000000115"};
+    if (!Check(Execute(Claim(owner)),"seed lease claim")) return;
+    auto r=CharacterDatabase.Query(ExactEpoch(owner));
+    auto lease=r?r->Fetch()[0].Get<uint64>():0;
+    if (!Check(lease!=0,"seed durable epoch")) return;
+    P::Quote q{guid-1000u,guid,1,lease,P::Service::Travel,0,0,0,1205,1,1,1,500000};
+    P::Snapshot before{guid,1,40000000,0,0,0,true,"0 0 0 1 0 0 0 0 "};
+    if (!Check(Execute(Reserve(owner,1,q,before,epoch)),"seed durable reservation")) return;
+    if (commit)
+    {
+        // Discard acknowledgement; confirm only via durable observation.
+        (void)Execute(Apply(owner,2,q,before,epoch));
+    }
+    auto pending=ReadPending(guid);
+    Check(pending && pending->reservedRevision==2 &&
+        ObservePending(*pending)==(commit?P::Outcome::VerifiedCommit:P::Outcome::VerifiedNoEffect),
+        "seed leaves expected unresolved durable outcome");
+    // Deliberately do not resolve or retire. No in-memory record survives
+    // process exit. The next invocation must recover from database records.
+}
+static void Recover(std::uint32_t guid,bool commit)
+{
+    auto pending=ReadPending(guid);
+    if (!Check(bool(pending),"read immutable pending operation after seed exit")) return;
+    auto const& p=*pending;
+    auto outcome=ObservePending(p);
+    if (!Check(outcome==(commit?P::Outcome::VerifiedCommit:P::Outcome::VerifiedNoEffect),
+        "readback identifies committed or never-submitted effect")) return;
+    auto altered=p;
+    altered.reservedRevision++;
+    Check(ObservePending(altered)==P::Outcome::Unknown,"altered original fence fails closed");
+
+    // Simulated memory proof: no online character exists in this fixture.
+    // Production must independently prove old owner gone and reconcile
+    // the actual Player state; this executable cannot establish that.
+    auto after=P::ExpectedAfter(p.quote,p.before,p.purchaseEpoch);
+    if (!after) { Check(false,"missing expected effects"); return; }
+    if (!Check(Execute(ResolveFixture(p.owner,p.reservedRevision,p.quote,p.before,
+        p.purchaseEpoch,outcome,true)),"resolve under exact persisted fence")) return;
+    Check(!ReadPending(guid) && Predicate(ClearOperation(p.owner)),"no unresolved slot after resolution");
+    Check(Predicate(H::SnapshotPredicate(commit?*after:p.before)),"correct money and ownership after recovery");
+    Check(!Execute(Apply(p.owner,p.reservedRevision,p.quote,p.before,p.purchaseEpoch)),
+        "delayed old effect cannot apply after recovery");
+    auto finalRevision=p.reservedRevision+(commit?2:1);
+    Check(Execute(Release(p.owner,finalRevision)),"retire recovered old session");
+    Owner next{guid,1,commit?"00000000000000000000000000000214":"00000000000000000000000000000215"};
+    if (!Check(Execute(Claim(next)),"fresh session admitted")) return;
+    auto r=CharacterDatabase.Query(ExactEpoch(next));
+    Check(r && r->Fetch()[0].Get<uint64>()>p.quote.sessionEpoch,"new epoch never reuses old epoch");
+    Check(!Execute(Release(p.owner,finalRevision)) && Predicate(OwnedActive(next,1)),
+        "old session cannot retire replacement");
+    Check(Execute(Release(next,1)),"retire replacement fixture session");
+}
+int main(int argc,char** argv)
+{
+    if (argc!=3 || !SafeConnection(argv[1])) return 2;
+    std::string mode=argv[2];
+    if (mode!="seed" && mode!="recover") return 2;
+    MySQL::Library_Init();
+    CharacterDatabase.SetConnectionInfo(argv[1],2,1);
+    if (CharacterDatabase.Open() || !CharacterDatabase.PrepareStatements()) return 2;
+    bool safe=Predicate("BINARY DATABASE()=BINARY 'ip_paid_harness'"
+        " AND (SELECT COUNT(*) FROM characters WHERE guid IN (1214,1215) AND account=1)=2");
+    if (safe && mode=="seed")
+        safe=Predicate("NOT EXISTS (SELECT 1 FROM harness_alt_lease_epoch WHERE guid IN (1214,1215))"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_operation WHERE buyer_guid IN (1214,1215))"
+            " AND (SELECT COUNT(*) FROM characters WHERE guid IN (1214,1215) AND money=40000000)=2");
+    if (safe && mode=="recover")
+        safe=Predicate("(SELECT COUNT(*) FROM ip_alt_active_operation WHERE buyer_guid IN (1214,1215))=2");
+    if (safe)
+    {
+        if (mode=="seed") { Seed(1214,true); Seed(1215,false); }
+        else { Recover(1214,true); Recover(1215,false); }
+    }
+    CharacterDatabase.Close(); MySQL::Library_End();
+    return !safe?2:failures?1:0;
+}
