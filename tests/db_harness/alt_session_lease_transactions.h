@@ -85,6 +85,8 @@ namespace AltSessionHarness
         // is a hard blocker. Check ROW_COUNT immediately, not postimage.
         tx->Append(StringFormat("DELETE FROM harness_alt_lease_active WHERE guid={} AND account_id={}"
             " AND epoch=({}) AND revision={} AND {}",o.guid,o.account,ExactEpoch(o),revision,ClearOperation(o)));
+        // A direct assertion uses the previous statement's ROW_COUNT.
+        // Do not insert another statement between DELETE and this check.
         Assert(tx,o,3,"ROW_COUNT()=1");
         tx->Append(StringFormat("INSERT INTO harness_alt_lease_release(epoch,guid,account_id,final_revision)"
             " SELECT epoch,guid,account_id,{} FROM harness_alt_lease_epoch WHERE claim_token=UNHEX('{}')",
