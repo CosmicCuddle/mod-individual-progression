@@ -33,7 +33,7 @@ static bool Predicate(std::string const& sql)
 }
 static bool Execute(CharacterDatabaseTransaction tx)
 {
-    auto result = CharacterDatabase.AsyncCommitTransaction(std::move(tx));
+    auto result = CharacterDatabase.AsyncCommitTransactionOnce(std::move(tx));
     // Test harness only: synchronous wait outside world/game threads.
     return result.m_future.get();
 }
@@ -62,8 +62,8 @@ int main(int argc,char** argv)
     Owner foreign{1205,2,"00000000000000000000000000000004"};
     Check(!Execute(Claim(foreign)) && !Epoch(foreign),"wrong account refused");
     Check(!Execute(Claim(pending)) && !Epoch(pending),"unresolved slot blocks admission");
-    auto first = CharacterDatabase.AsyncCommitTransaction(Claim(a));
-    auto second = CharacterDatabase.AsyncCommitTransaction(Claim(b));
+    auto first = CharacterDatabase.AsyncCommitTransactionOnce(Claim(a));
+    auto second = CharacterDatabase.AsyncCommitTransactionOnce(Claim(b));
     bool const wonA = first.m_future.get(), wonB = second.m_future.get();
     Check(wonA != wonB,"exactly one competing claim acknowledged");
     auto const& winner = wonA ? a : b;
