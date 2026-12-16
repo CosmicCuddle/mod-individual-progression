@@ -51,6 +51,10 @@ std::optional<SourceEvidence> ResolveClothDonation(Player* recipient,
 std::optional<SourceEvidence> ResolveVanillaCityQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
     bool incremental, bool spillover);
+// Reviewed scripted escort completion rewards.
+std::optional<SourceEvidence> ResolveMurkbloodEscortQuest(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover);
 // Reviewed ordinary Outland kill quests with actual log objective counters.
 std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,

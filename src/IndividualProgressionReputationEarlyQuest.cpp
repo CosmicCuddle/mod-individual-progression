@@ -2,6 +2,7 @@
 // Reviewed exact IDs from owner-supplied world export; remaining sources unresolved.
 #include "IndividualProgressionReputation.h"
 #include "IndividualProgressionReputationOrdinaryQuest.h"
+#include "IndividualProgressionReputationEscortQuest.h"
 #include "IndividualProgression.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -200,6 +201,75 @@ std::optional<SourceEvidence> ResolveOrdinaryOutlandQuest(Player* recipient,
 
     // Core's normal turn-in checks remain authoritative. This only classifies
     // the reputation source; effective stage and entitlement are checked separately.
+    SourceEvidence proof;
+    proof.recipient = recipient;
+    proof.origin = origin;
+    proof.primary = primary;
+    proof.destination = destination;
+    proof.incremental = incremental;
+    proof.spillover = spillover;
+    proof.facts.bound = true;
+    proof.facts.eligible = true;
+    proof.facts.era = Policy::Era::Tbc;
+    proof.facts.route = Policy::Route::Ordinary;
+    proof.facts.minimum = 8;
+    return proof;
+}
+
+std::optional<SourceEvidence> ResolveMurkbloodEscortQuest(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover)
+{
+    namespace Escort = IndividualProgressionReputationEscortQuest;
+    if (!recipient || !recipient->IsInWorld() || !recipient->GetSession() ||
+        origin.Kind != ReputationRewardKind::Quest || origin.OriginalFaction != primary ||
+        primary != destination || !incremental || spillover)
+        return std::nullopt;
+
+    auto const* row = Escort::Find(origin.SourceId, destination);
+    if (!row)
+        return std::nullopt;
+    Quest const* quest = sObjectMgr->GetQuestTemplate(row->id);
+    if (!quest || quest->GetQuestId() != row->id || quest->GetQuestMethod() != 2 ||
+        quest->GetZoneOrSort() != 3518 || quest->GetQuestLevel() != 67 ||
+        quest->GetMinLevel() != 64 || quest->GetMaxLevel() || quest->GetFlags() != 130 ||
+        !quest->HasSpecialFlag(QUEST_SPECIAL_FLAGS_EXPLORATION_OR_EVENT) ||
+        quest->IsRepeatable() || quest->IsDaily() || quest->IsWeekly() ||
+        quest->IsMonthly() || quest->IsSeasonal() || quest->GetAllowableRaces() != row->raceMask ||
+        quest->GetRequiredClasses() || quest->GetPrevQuestId() ||
+        quest->GetNextQuestId() != row->next || quest->GetExclusiveGroup() != row->exclusive ||
+        quest->GetBreadcrumbForQuestId() || quest->GetRequiredSkill() ||
+        quest->GetRequiredMinRepFaction() || quest->GetRequiredMaxRepFaction() ||
+        quest->GetRepObjectiveFaction() || quest->GetRepObjectiveFaction2() ||
+        quest->GetPlayersSlain() || quest->GetTimeAllowed() || quest->GetSrcItemId() || quest->GetSrcSpell())
+        return std::nullopt;
+
+    static_assert(QUEST_REPUTATIONS_COUNT == 5, "REP quest reward slot layout changed");
+    for (unsigned i = 0; i < QUEST_REPUTATIONS_COUNT; ++i)
+        if (!Escort::MatchesRewardSlot(*row, i, quest->RewardFactionId[i],
+            quest->RewardFactionValueId[i], quest->RewardFactionValueIdOverride[i]))
+            return std::nullopt;
+    for (unsigned i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
+        if (quest->RequiredNpcOrGo[i] || quest->RequiredNpcOrGoCount[i])
+            return std::nullopt;
+    for (unsigned i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+        if (quest->RequiredItemId[i] || quest->RequiredItemCount[i])
+            return std::nullopt;
+
+    uint16 const slot = recipient->FindQuestSlot(row->id);
+    bool const logged = slot < MAX_QUEST_LOG_SIZE && recipient->GetQuestSlotQuestId(slot) == row->id;
+    auto const originalTeam = recipient->GetTeamId(true);
+    auto const team = originalTeam == TEAM_ALLIANCE ? Escort::Team::Alliance :
+        originalTeam == TEAM_HORDE ? Escort::Team::Horde : Escort::Team::Other;
+    Escort::Facts facts{origin.SourceId, primary, destination, origin.QuestTurnInCreatureEntry,
+        recipient->GetMapId(), recipient->getRaceMask(), team, incremental && !spillover,
+        recipient->GetQuestStatus(row->id) == QUEST_STATUS_COMPLETE, logged, true,
+        sIndividualProgression->hasPassedProgression(recipient, PROGRESSION_PRE_TBC)};
+    // Native event completion and quest turn-in remain authoritative. Do not
+    // require this recipient to have started the escort, or complete it again.
+    if (!Escort::Matches(facts))
+        return std::nullopt;
+
     SourceEvidence proof;
     proof.recipient = recipient;
     proof.origin = origin;

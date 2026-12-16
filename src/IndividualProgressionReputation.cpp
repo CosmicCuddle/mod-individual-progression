@@ -161,6 +161,8 @@ Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
         if (!resolved)
             resolved = ResolveVanillaCityQuest(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)
+            resolved = ResolveMurkbloodEscortQuest(recipient, origin, primary, destination, incremental, spillover);
+        if (!resolved)
             resolved = ResolveOrdinaryOutlandQuest(recipient, origin, primary, destination, incremental, spillover);
         if (resolved)
             evidence = &*resolved;
