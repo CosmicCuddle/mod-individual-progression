@@ -84,6 +84,38 @@ static void Run(unsigned i)
     Check(Predicate(H::SnapshotPredicate(travel?before:*after)),"no duplicate or delayed charge");
     Check(Execute(Release(owner,travel?3:4)),"retire resolved session");
 }
+static void Race()
+{
+    constexpr uint32_t epoch=1800000000;
+    Owner owner{1213,1,"00000000000000000000000000000103"};
+    Check(Execute(Claim(owner)),"race lease claim");
+    auto lease=Epoch(owner);
+    if (!lease) { Check(false,"race missing lease"); return; }
+    P::Quote q{213,1213,1,lease,P::Service::Travel,0,0,0,1205,1,1,1,500000};
+    P::Snapshot before{1213,1,40000000,0,0,0,true,"0 0 0 1 0 0 0 0 "};
+    auto after=P::ExpectedAfter(q,before,epoch);
+    if (!after) { Check(false,"race missing expected effect"); return; }
+    Check(Execute(Reserve(owner,1,q,before,epoch)),"race reserve");
+    // Two workers race for the same lease revision. The loser must roll
+    // back before it can change money, entitlements or operation state.
+    auto effect=CharacterDatabase.AsyncCommitTransaction(Apply(owner,2,q,before,epoch));
+    auto reject=CharacterDatabase.AsyncCommitTransaction(
+        ResolveFixture(owner,2,q,before,epoch,P::Outcome::VerifiedNoEffect,true));
+    bool const effectAck=effect.m_future.get(), rejectAck=reject.m_future.get();
+    Check(effectAck!=rejectAck,"one concurrent effect/rejection wins");
+    bool const committed=Predicate(ExactEffect(owner,q,2)+" AND "+H::SnapshotPredicate(*after));
+    bool const rejected=Predicate(ClearOperation(owner)+" AND "+H::SnapshotPredicate(before)+
+        " AND EXISTS (SELECT 1 FROM ip_alt_resolution WHERE operation_id=213 AND outcome=2)");
+    Check(committed!=rejected,"exclusive durable race outcome");
+    if (committed && !rejected)
+    {
+        Check(Execute(ResolveFixture(owner,2,q,before,epoch,P::Outcome::VerifiedCommit,true)),
+            "resolve winning effect");
+        Check(Execute(Release(owner,4)),"retire committed race lease");
+    }
+    else if (rejected && !committed)
+        Check(Execute(Release(owner,3)),"retire rejected race lease");
+}
 int main(int argc,char** argv)
 {
     if (argc!=2 || !SafeConnection(argv[1])) return 2;
@@ -91,11 +123,12 @@ int main(int argc,char** argv)
     CharacterDatabase.SetConnectionInfo(argv[1],2,1);
     if (CharacterDatabase.Open() || !CharacterDatabase.PrepareStatements()) return 2;
     if (!Predicate("BINARY DATABASE()=BINARY 'ip_paid_harness'"
-        " AND (SELECT COUNT(*) FROM characters WHERE guid BETWEEN 1210 AND 1212 AND account=1 AND money=40000000)=3"
-        " AND NOT EXISTS (SELECT 1 FROM ip_alt_operation WHERE buyer_guid BETWEEN 1210 AND 1212)"
-        " AND NOT EXISTS (SELECT 1 FROM harness_alt_lease_epoch WHERE guid BETWEEN 1210 AND 1212)"))
+        " AND (SELECT COUNT(*) FROM characters WHERE guid BETWEEN 1210 AND 1213 AND account=1 AND money=40000000)=4"
+        " AND NOT EXISTS (SELECT 1 FROM ip_alt_operation WHERE buyer_guid BETWEEN 1210 AND 1213)"
+        " AND NOT EXISTS (SELECT 1 FROM harness_alt_lease_epoch WHERE guid BETWEEN 1210 AND 1213)"))
     { CharacterDatabase.Close(); MySQL::Library_End(); return 2; }
     for (unsigned i=0;i<3;++i) Run(i);
+    Race();
     CharacterDatabase.Close(); MySQL::Library_End();
     return failures?1:0;
 }
