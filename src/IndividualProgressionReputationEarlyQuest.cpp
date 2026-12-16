@@ -3,6 +3,7 @@
 #include "IndividualProgressionReputation.h"
 #include "IndividualProgressionReputationOrdinaryQuest.h"
 #include "IndividualProgressionReputationEscortQuest.h"
+#include "IndividualProgressionReputationSkyguardQuest.h"
 #include "IndividualProgression.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -268,6 +269,82 @@ std::optional<SourceEvidence> ResolveMurkbloodEscortQuest(Player* recipient,
     // Native event completion and quest turn-in remain authoritative. Do not
     // require this recipient to have started the escort, or complete it again.
     if (!Escort::Matches(facts))
+        return std::nullopt;
+
+    SourceEvidence proof;
+    proof.recipient = recipient;
+    proof.origin = origin;
+    proof.primary = primary;
+    proof.destination = destination;
+    proof.incremental = incremental;
+    proof.spillover = spillover;
+    proof.facts.bound = true;
+    proof.facts.eligible = true;
+    proof.facts.era = Policy::Era::Tbc;
+    proof.facts.route = Policy::Route::Ordinary;
+    proof.facts.minimum = 8;
+    return proof;
+}
+
+std::optional<SourceEvidence> ResolveSkyguardQuest(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover)
+{
+    namespace Skyguard = IndividualProgressionReputationSkyguardQuest;
+    if (!recipient || !recipient->IsInWorld() || !recipient->GetSession() ||
+        origin.Kind != ReputationRewardKind::Quest || origin.OriginalFaction != primary ||
+        primary != 1031 || destination != 1031 || !incremental || spillover)
+        return std::nullopt;
+
+    auto const* row = Skyguard::Find(origin.SourceId);
+    if (!row)
+        return std::nullopt;
+    Quest const* quest = sObjectMgr->GetQuestTemplate(row->id);
+    if (!quest || quest->GetQuestId() != row->id || quest->GetQuestMethod() != 2 ||
+        quest->GetZoneOrSort() != int32(row->sort) || quest->GetQuestLevel() != 70 ||
+        quest->GetMinLevel() != 70 || quest->GetMaxLevel() || quest->GetFlags() != row->flags ||
+        quest->IsRepeatable() || quest->IsDaily() || quest->IsWeekly() ||
+        quest->IsMonthly() || quest->IsSeasonal() ||
+        quest->HasSpecialFlag(QUEST_SPECIAL_FLAGS_EXPLORATION_OR_EVENT) ||
+        quest->GetAllowableRaces() != row->races || quest->GetRequiredClasses() ||
+        quest->GetPrevQuestId() != int32(row->predecessor) || quest->GetNextQuestId() != row->next ||
+        quest->GetNextQuestInChain() != row->chain || quest->GetExclusiveGroup() ||
+        quest->GetBreadcrumbForQuestId() || quest->GetRequiredSkill() != row->skill ||
+        quest->GetRequiredSkillValue() != row->skillPoints || quest->GetSrcItemId() != row->startItem ||
+        quest->GetSrcSpell() || quest->GetRequiredMinRepFaction() || quest->GetRequiredMaxRepFaction() ||
+        quest->GetRepObjectiveFaction() || quest->GetRepObjectiveFaction2() ||
+        quest->GetPlayersSlain() || quest->GetTimeAllowed())
+        return std::nullopt;
+
+    static_assert(QUEST_REPUTATIONS_COUNT == 5 && QUEST_OBJECTIVES_COUNT == 4 &&
+        QUEST_ITEM_OBJECTIVES_COUNT == 6, "REP quest layout changed");
+    for (unsigned i = 0; i < QUEST_REPUTATIONS_COUNT; ++i)
+        if (!Skyguard::MatchesReward(*row, i, quest->RewardFactionId[i],
+            quest->RewardFactionValueId[i], quest->RewardFactionValueIdOverride[i]))
+            return std::nullopt;
+    for (unsigned i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
+        if (quest->RequiredNpcOrGo[i] != row->targets[i] ||
+            quest->RequiredNpcOrGoCount[i] != row->counts[i])
+            return std::nullopt;
+    for (unsigned i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+        if (quest->RequiredItemId[i] != row->items[i] ||
+            quest->RequiredItemCount[i] != row->itemCounts[i])
+            return std::nullopt;
+
+    uint16 const slot = recipient->FindQuestSlot(row->id);
+    bool const logged = slot < MAX_QUEST_LOG_SIZE && recipient->GetQuestSlotQuestId(slot) == row->id;
+    std::array<Skyguard::Id,4> counters{};
+    if (logged)
+        for (uint8 i = 0; i < counters.size(); ++i)
+            counters[i] = recipient->GetQuestSlotCounter(slot, i);
+    // Core captures the actual involved NPC and logged COMPLETE before item
+    // consumption. Do not reimpose a predecessor or riding requirement on a
+    // completed quest, or require the recipient to have summoned its targets.
+    Skyguard::Facts facts{origin.SourceId, primary, destination, origin.QuestTurnInCreatureEntry,
+        recipient->GetMapId(), recipient->getRaceMask(), incremental && !spillover,
+        logged, origin.QuestRequiredItemsPresent, true,
+        sIndividualProgression->hasPassedProgression(recipient, PROGRESSION_PRE_TBC), counters};
+    if (!Skyguard::Matches(facts))
         return std::nullopt;
 
     SourceEvidence proof;
