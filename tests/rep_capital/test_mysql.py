@@ -52,7 +52,7 @@ INSERT INTO characters (guid,account,name,race,class,level,taximask,innTriggerId
 (105,4,'fixturetbc',10,8,27,'',0,NULL),
 (106,5,'fixtureold',11,1,60,'',0,NULL),
 (107,6,'fixturegone',1,1,60,'',0,1),
-(108,0,'fixturenoacct',1,1,60,'',0,NULL),
+(108,0,'fixturezero',1,1,60,'',0,NULL),
 (110,7,'fixturealt',3,1,60,'',0,NULL);
 INSERT INTO character_queststatus_rewarded (guid,quest,active) VALUES (105,66008,1),(106,66018,0),(110,66007,1);
 INSERT INTO character_reputation (guid,faction,standing,flags) VALUES
