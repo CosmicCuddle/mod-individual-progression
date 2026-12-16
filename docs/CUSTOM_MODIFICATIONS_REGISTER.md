@@ -1356,3 +1356,14 @@ Focused native tests require every completeness family independently, exercise t
 | Decisions/risks | Preserve existing excluded/bot/GM/race stage semantics. Reduced path discards overflow at cap, breaks veto/zero threshold; review XP log/rest/RaF consumption and quest gold/pet parity before enabling. No global cap change, no direct GiveLevel policy change. Old Core builds omit optional adapter. |
 | Evidence | Eight read-back source checks passed; no compilation or executable gameplay tests. I07 remains mandatory. |
 | Rollback | Keep flag OFF, preserve all confirmed entitlements and levels; abandon isolated branches or revert matched builds after approved release. No SQL/DBC changes. |
+
+## Character Services alt progression — common purchase contract (2026-12-16)
+
+| Field | Record |
+|---|---|
+| Intended behaviour | Server-generated versioned quote; revalidate eligibility and exact copper; one outstanding operation per character across all new services; only reconciled complete commit reports success. |
+| Owning component | IP `IndividualProgressionAltPurchaseContract.h` and `tests/alt_purchase_contract.cpp`; pure contract with no runtime call sites. |
+| Dependencies | Authoritative eligibility, provenance, session/reference versions; ordered persistence and admission fence; durable operation record, immutable purchase history, existing eight-slot expansion receipt. |
+| Risks | Boolean proof fields are obligations of a future persistence adapter, not evidence. Do not manufacture proof from an async callback or raw quest marker. Process-local state does not survive restart; durable recovery mandatory. No terminal slot recycling implemented. |
+| Tests | Deferred cases for stale quote, insufficient gold, duplicate, partial effects, wrong owner, unknown result, verified commit/no-effect, and no expansion raw-stage grant. Not compiled/run. |
+| Rollback | No money, quest, settings, schema, DBC or live config writes; abandon isolated code before merge. |
