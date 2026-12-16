@@ -1345,3 +1345,14 @@ Focused native tests require every completeness family independently, exercise t
 | Dependencies | Trusted IP reference and provenance, confirmed per-viewer receipt, checked native faction/visibility, quote/transaction contract. Core personal cap and quest reward parity pending. |
 | Status | Isolated source only. No runtime callers, no schema/config/DBC changes; no tests compiled/run. See [integration checkpoint](ALT_PROGRESSION_TRAVEL_AND_XP_2026-12-16.md). |
 | Risks / rollback | Do not reuse catch-up-only reference filter for travel; do not override shared scripts or learned taxi masks. Preserve confirmed reads when sales disabled. Abandon branch before merge; no live data affected. |
+
+## Character Services alt progression — personal XP award cap (2026-12-16)
+
+| Field | Record |
+|---|---|
+| Intended behaviour | Restrict each XP award to existing effective-stage 60/70 ceiling or configured bot ceiling; never raise global/trial max. |
+| Owning components | IP IndividualProgressionPlayer.cpp and conf/individualProgression.conf.dist; matched [Core branch](https://github.com/CosmicCuddle/azerothcore-wotlk/tree/feature/alt-progression-personal-xp-cap-20261216) head f15ab98d7aec3290840680be441517baf75a6892. |
+| Dependencies | COSMIC_PLAYER_XP_AWARD_CAP_API_VERSION >=1; optional IP adapter, IndividualProgression.PersonalXPAwardCap.Enable defaults OFF; old IP XP and quest compensation untouched. |
+| Decisions/risks | Preserve existing excluded/bot/GM/race stage semantics. Reduced path discards overflow at cap, breaks veto/zero threshold; review XP log/rest/RaF consumption and quest gold/pet parity before enabling. No global cap change, no direct GiveLevel policy change. Old Core builds omit optional adapter. |
+| Evidence | Eight read-back source checks passed; no compilation or executable gameplay tests. I07 remains mandatory. |
+| Rollback | Keep flag OFF, preserve all confirmed entitlements and levels; abandon isolated branches or revert matched builds after approved release. No SQL/DBC changes. |
