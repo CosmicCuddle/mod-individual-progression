@@ -315,75 +315,46 @@ PurchaseResult IndividualProgression::CanPurchaseExpansion(Player* player, uint8
     return CheckPurchase(facts, eraValue, player->HasEnoughMoney(costCopper), entryAvailable);
 }
 
-PurchaseResult IndividualProgression::PurchaseExpansion(Player* player, uint8 eraValue, uint32 costCopper)
+std::optional<IndividualProgressionAltPurchase::PreparedExpansion> IndividualProgression::PrepareExpansionPurchase(
+    Player* player, IndividualProgressionAltPurchase::Quote const& shown,
+    IndividualProgressionAltPurchase::Quote const& fresh,
+    IndividualProgressionAltPurchase::Snapshot const& fencedBefore, uint32 purchaseEpoch)
 {
-    // 1. Validate everything before money moves.
-    PurchaseResult const check = CanPurchaseExpansion(player, eraValue, costCopper);
-    if (check != PurchaseResult::Success)
-        return check;
+    namespace P = IndividualProgressionAltPurchase;
+    if (!player || !player->GetSession() ||
+        (fresh.service != P::Service::Tbc && fresh.service != P::Service::Wrath))
+        return std::nullopt;
+    uint8 const era = static_cast<uint8>(fresh.service == P::Service::Tbc ? Era::Tbc : Era::Wrath);
+    auto const eligible = CanPurchaseExpansion(player,era,fresh.copper);
+    if (eligible != PurchaseResult::Success)
+        return std::nullopt;
 
-    Era const era = static_cast<Era>(eraValue);
-    uint32 const index = era == Era::Tbc ? SettingTbc : SettingWrath;
-    uint8 const rawBeforePurchase = GetPlayerProgressionFromQuests(player);
-    ReceiptPolicy::Ledger stagedLedger;
+    P::LiveExpansionPreimage live{player->GetGUID().GetCounter(),
+        player->GetSession()->GetAccountId(),player->GetMoney(),0,{}};
+    for (uint8 stage=1; stage<=LastSupportedStage; ++stage)
+        if (player->GetQuestStatus(66000+stage)==QUEST_STATUS_REWARDED)
+            live.rewardedMarkers |= P::StageBit(stage);
     {
         std::shared_lock<std::shared_mutex> lock(_paidExpansionLock);
-        auto const it = _paidExpansionLedgers.find(player->GetGUID().GetCounter());
-        if (it == _paidExpansionLedgers.end())
-            return PurchaseResult::EntryUnavailable;
-        stagedLedger = it->second;
+        auto const it = _paidExpansionLedgers.find(live.guid);
+        if (it == _paidExpansionLedgers.end() || !ReceiptPolicy::ValidLedger(it->second))
+            return std::nullopt;
+        live.canonicalReceipt = ReceiptPolicy::Serialize(it->second);
     }
-    std::time_t const timestamp = std::time(nullptr);
-    if (timestamp <= 0 || static_cast<uint64>(timestamp) > std::numeric_limits<uint32>::max() ||
-        !ReceiptPolicy::RecordPurchase(stagedLedger,
-            era == Era::Tbc ? ReceiptPolicy::Era::Tbc : ReceiptPolicy::Era::Wrath,
-            costCopper, static_cast<uint32>(timestamp)))
-        return PurchaseResult::EntryUnavailable;
+    // No ModifyMoney, settings write, flag grant, quest grant, SaveToDB
+    // or success message here. The durable adapter must next reserve and
+    // settle the operation, verify exact readback, then reconcile Player.
+    return P::PrepareExpansion(shown,fresh,fencedBefore,live,eligible,purchaseEpoch);
+}
 
-    // 2. Charge, then record the purchase.
-    player->ModifyMoney(-static_cast<int32>(costCopper));
-    SetPaidExpansionFlag(player, index, FlagPaid);
-
-    // 3. Buying TBC unlocks the Into the Breach (10259) hand-in; it does
-    //    NOT grant stage 8. Buying Wrath opens effective stage 13 by setting
-    //    its entitlement flag, without granting 14. Quest availability and
-    //    already-rewarded recovery need separate integration before release.
-    //    Never write a progression marker as a side effect of payment.
-
-    // 4. Verify payment semantics, NOT the TBC quest hand-in. A paid
-    //    stage-7 character must remain at stage 7 immediately after buying.
-    //    On any failure undo the flag and refund.
-    bool const opened = era == Era::Tbc
-        ? GetPlayerProgressionFromQuests(player) == rawBeforePurchase &&
-          GetExpansionFacts(player).tbcPaid
-        : GetEffectiveProgression(player) >= WrathAccessStage;
-    if (!opened)
-    {
-        SetPaidExpansionFlag(player, index, FlagNone);
-        player->ModifyMoney(static_cast<int32>(costCopper));
-        LOG_ERROR("module", "IndividualProgression: {} purchase for character {} could not be applied; refunded {} copper",
-            EraName(era), player->GetGUID().GetCounter(), costCopper);
-        return PurchaseResult::EntryUnavailable;
-    }
-
-    // 5. Store ALL eight validated v1 slots in the same Player settings map
-    // before the single character+gold SaveToDB transaction. Core's
-    // UpdatePlayerSetting creates a missing vector with index+1 elements.
-    // A first TBC write ending at slot 5 would otherwise save only six
-    // tokens, and the strict decoder would reject the paid entitlement at
-    // next login. Never infer that a missing/legacy row can be purchased:
-    // those still fail closed in CanPurchaseExpansion before any debit.
-    for (uint32 slot = 0; slot < ReceiptPolicy::Slots; ++slot)
-        player->UpdatePlayerSetting(PaidExpansionSettingSource, slot, stagedLedger.fields[slot]);
-    {
-        std::unique_lock<std::shared_mutex> lock(_paidExpansionLock);
-        _paidExpansionLedgers[player->GetGUID().GetCounter()] = stagedLedger;
-    }
-    player->SaveToDB(false, false);
-    // Purchase record: the "module" log channel (Server.log by default).
-    LOG_INFO("module", "IndividualProgression: character {} purchased {} for {} copper",
-        player->GetGUID().GetCounter(), EraName(era), costCopper);
-    return PurchaseResult::Success;
+PurchaseResult IndividualProgression::PurchaseExpansion(Player* player, uint8 eraValue, uint32 costCopper)
+{
+    // Retain the existing API signature for dependent modules. The legacy
+    // fire-and-forget debit/receipt/save path cannot prove durability.
+    // This isolated candidate must not charge even if the feature option
+    // is accidentally enabled before managed writer integration exists.
+    auto const check = CanPurchaseExpansion(player,eraValue,costCopper);
+    return check == PurchaseResult::Success ? PurchaseResult::EntryUnavailable : check;
 }
 
 // "First login" means the character's first login with the feature ON. Every

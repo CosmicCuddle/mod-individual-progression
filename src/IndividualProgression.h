@@ -19,6 +19,7 @@
 #include "IWorld.h"
 #include "IndividualProgressionExpansionPolicy.h"
 #include "IndividualProgressionReceiptPolicy.h"
+#include "IndividualProgressionExpansionPurchasePreparation.h"
 
 // Lets dependent modules (e.g. Character Services) detect the paid expansion
 // API at compile time and keep building against an IP without it.
@@ -578,8 +579,9 @@ public:
     static float ComputeVanillaAdjustment(uint8 playerLevel, float configAdjustmentValue);
     static uint8 GetAccountProgression(uint32 accountId);
 
-    // Paid expansion entitlement API. Character Services (or any vendor) must
-    // call PurchaseExpansion instead of writing stage markers itself.
+    // Paid expansion entitlement API. Eligibility alone never authorizes
+    // a charge. The legacy synchronous purchase entry fails closed until
+    // the durable managed-session adapter is connected.
     bool IsPaidExpansionActive() const;
     uint8 GetEffectiveProgression(Player* player);
     bool IsAutomaticGrantAllowed(Player* player, uint8 targetStage);
@@ -588,6 +590,15 @@ public:
     bool MustHoldPaidTbcQuestReward(Player* player);
     IndividualProgressionExpansionPolicy::PurchaseResult CanPurchaseExpansion(Player* player, uint8 eraValue, uint32 costCopper);
     IndividualProgressionExpansionPolicy::PurchaseResult PurchaseExpansion(Player* player, uint8 eraValue, uint32 costCopper);
+    // Development seam for the future durable purchase adapter. Both quotes
+    // and the DB snapshot are authoritative server-side objects, not gossip
+    // input. The caller must already hold the exact managed writer fence
+    // and execute on the actual Player owner context.
+    std::optional<IndividualProgressionAltPurchase::PreparedExpansion> PrepareExpansionPurchase(
+        Player* player, IndividualProgressionAltPurchase::Quote const& shown,
+        IndividualProgressionAltPurchase::Quote const& fresh,
+        IndividualProgressionAltPurchase::Snapshot const& fencedBefore,
+        uint32 purchaseEpoch);
     uint8 GetMaxServiceGrantableStage(Player* player);
     // Account maximum for unlock checks: identical to GetAccountProgression
     // when the feature is OFF; an unpaid stage 13 counts as 12 when ON.

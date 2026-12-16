@@ -1,5 +1,5 @@
 // Deferred test source; no native compilation authorized.
-#include "../src/IndividualProgressionAltPurchaseReadback.h"
+#include "../src/IndividualProgressionExpansionPurchasePreparation.h"
 #include <cassert>
 using namespace IndividualProgressionAltPurchase;
 int main()
@@ -37,4 +37,34 @@ int main()
     assert(expected && expected->travelOperation == 102 && expected->rewardedMarkers == 127);
     before.travelOperation = 999;
     assert(!ExpectedAfter(q,before,123));
+
+    using R=IndividualProgressionExpansionPolicy::PurchaseResult;
+    Quote tbc{200,1,42,9,Service::Tbc,7,7,0,0,0,4,5,25000000};
+    Snapshot db{1,42,40000000,127,0,0,true,"0 0 0 1 0 0 0 0 "};
+    LiveExpansionPreimage live{1,42,40000000,127,db.expansionRaw};
+    auto plan=PrepareExpansion(tbc,tbc,db,live,R::Success,123);
+    assert(plan && plan->after.money==15000000 && plan->after.rewardedMarkers==127);
+    assert(plan->after.expansionRaw=="1 0 0 1 25000000 123 0 0 ");
+    assert(SameSnapshot(plan->before,db) && SameQuote(plan->quote,tbc));
+    assert(!PrepareExpansion(tbc,tbc,db,live,R::BlockedByProgressionLimit,123));
+    auto bad=tbc; ++bad.stateVersion;
+    assert(!PrepareExpansion(tbc,bad,db,live,R::Success,123));
+    bad=tbc; --bad.copper;
+    assert(!PrepareExpansion(bad,bad,db,live,R::Success,123));
+    auto changed=live; ++changed.money;
+    assert(!PrepareExpansion(tbc,tbc,db,changed,R::Success,123));
+    changed=live; ++changed.account;
+    assert(!PrepareExpansion(tbc,tbc,db,changed,R::Success,123));
+    changed=live; changed.rewardedMarkers^=StageBit(2);
+    assert(!PrepareExpansion(tbc,tbc,db,changed,R::Success,123));
+    changed=live; changed.canonicalReceipt="0 0 1 1 0 0 0 0 ";
+    assert(!PrepareExpansion(tbc,tbc,db,changed,R::Success,123));
+    assert(!PrepareExpansion(tbc,tbc,db,live,R::Success,0));
+    assert(!PrepareExpansion(q,q,db,live,R::Success,123));
+    Quote wrath{201,1,42,9,Service::Wrath,13,13,0,0,0,4,5,75000000};
+    Snapshot wrathDb{1,42,80000000,8191,0,0,true,"1 0 0 1 25000000 123 0 0 "};
+    LiveExpansionPreimage wrathLive{1,42,80000000,8191,wrathDb.expansionRaw};
+    auto w=PrepareExpansion(wrath,wrath,wrathDb,wrathLive,R::Success,456);
+    assert(w && w->after.money==5000000 && w->after.rewardedMarkers==8191 &&
+        w->after.expansionRaw=="1 1 0 1 25000000 123 75000000 456 ");
 }
