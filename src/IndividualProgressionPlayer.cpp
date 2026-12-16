@@ -1,6 +1,7 @@
 #include "IndividualProgression.h"
 #include "IndividualProgressionGroupPolicy.h"
 #include "IndividualProgressionF14LoginPolicy.h"
+#include <algorithm>
 // Optional Playerbots dependency: the original IP fork can build without it.
 #if __has_include("../../mod-playerbots/src/Bot/RandomPlayerbotMgr.h")
 #include "../../mod-playerbots/src/Bot/RandomPlayerbotMgr.h"
