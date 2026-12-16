@@ -39,7 +39,8 @@ bool SameOrigin(ReputationRewardContext const& a, ReputationRewardContext const&
         a.QuestTurnInCreatureEntry == b.QuestTurnInCreatureEntry &&
         a.QuestRequiredItemsPresent == b.QuestRequiredItemsPresent &&
         a.CreatureZoneId == b.CreatureZoneId &&
-        a.NativeCreatureKillCredit == b.NativeCreatureKillCredit;
+        a.NativeCreatureKillCredit == b.NativeCreatureKillCredit &&
+        CreatureSummonReputation::SameObservation(a.SummonOrigin, b.SummonOrigin);
 }
 Policy::Access ReadAccess(Player* player)
 {
