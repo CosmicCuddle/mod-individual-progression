@@ -21,6 +21,8 @@
 #include "IndividualProgressionReceiptPolicy.h"
 #include "IndividualProgressionExpansionPurchasePreparation.h"
 
+namespace Acore::CharacterWriteOrdering { class SessionLeases; }
+
 // Lets dependent modules (e.g. Character Services) detect the paid expansion
 // API at compile time and keep building against an IP without it.
 #define COSMIC_IP_PAID_EXPANSION_API_VERSION 1
@@ -600,6 +602,14 @@ public:
         IndividualProgressionAltPurchase::Snapshot const& fencedBefore,
         uint32 purchaseEpoch);
     bool CanPrepareExpansionReconciliation(Player* player,
+        IndividualProgressionAltPurchase::PreparedExpansion const& plan,
+        IndividualProgressionAltPurchase::ExpansionSettlement const& settlement,
+        IndividualProgressionAltPurchase::Snapshot const& observed);
+    // Development-only consumer of an exact durable outcome. No live
+    // caller until the writer/owner adapter and money hook policy are ready.
+    enum class ExpansionReconcileResult : uint8 { Refused, Applied, NoEffect, BlockedAfterStart };
+    ExpansionReconcileResult ApplyVerifiedExpansionResult(Player* player,
+        Acore::CharacterWriteOrdering::SessionLeases& leases,
         IndividualProgressionAltPurchase::PreparedExpansion const& plan,
         IndividualProgressionAltPurchase::ExpansionSettlement const& settlement,
         IndividualProgressionAltPurchase::Snapshot const& observed);

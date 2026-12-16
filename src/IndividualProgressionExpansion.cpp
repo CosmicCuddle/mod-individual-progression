@@ -12,6 +12,9 @@
  */
 
 #include "IndividualProgression.h"
+#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 2
+#include "CharacterSessionLeases.h"
+#endif
 #include "World.h"
 #include <ctime>
 #include "AllCreatureScript.h"
@@ -380,6 +383,74 @@ bool IndividualProgression::CanPrepareExpansionReconciliation(Player* player,
     // No writes, money hooks, phasing, or success acknowledgement here.
     auto live = CaptureExpansionPurchasePreimage(player);
     return live && IndividualProgressionAltPurchase::CanPrepareReconciliation(plan,settlement,observed,*live);
+}
+
+IndividualProgression::ExpansionReconcileResult IndividualProgression::ApplyVerifiedExpansionResult(
+    Player* player, Acore::CharacterWriteOrdering::SessionLeases& leases,
+    IndividualProgressionAltPurchase::PreparedExpansion const& plan,
+    IndividualProgressionAltPurchase::ExpansionSettlement const& settlement,
+    IndividualProgressionAltPurchase::Snapshot const& observed)
+{
+#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 2
+    namespace P = IndividualProgressionAltPurchase;
+    using Result = ExpansionReconcileResult;
+    // Caller must be on the actual Player owner context, with all writers
+    // and conflicting gameplay held, including derived quest/achievement
+    // changes. Local lease ownership alone does not establish that fact.
+    if (!player || !player->GetSession() || player->GetSession()->GetPlayer()!=player ||
+        player->IsBeingTeleportedFar() || !CanPrepareExpansionReconciliation(player,plan,settlement,observed))
+        return Result::Refused;
+    auto const next = ReceiptPolicy::DecodeRaw(observed.expansionRaw,observed.expansionRowPresent);
+    if (!next) return Result::Refused;
+
+    if (!leases.ClaimPurchaseReconciliation({settlement.guid,settlement.account,settlement.sessionEpoch},
+        settlement.originalRevision,settlement.operationId))
+        return Result::Refused;
+
+    // Once claimed, never replay a partial application or refund an
+    // already committed debit. Keep the lane until authoritative recovery.
+    try
+    {
+        if (settlement.outcome == P::Outcome::VerifiedNoEffect)
+            return Result::NoEffect;
+
+        {
+            std::unique_lock<std::shared_mutex> lock(_paidExpansionLock);
+            auto const ledger = _paidExpansionLedgers.find(settlement.guid);
+            if (ledger == _paidExpansionLedgers.end() ||
+                ReceiptPolicy::Serialize(ledger->second) != plan.before.expansionRaw)
+                return Result::BlockedAfterStart;
+            // Allocate the flag entry before touching Player state.
+            auto bits = _paidExpansionFlags.try_emplace(settlement.guid,0).first;
+            if (!player->ReplaceCachedPaidExpansionReceipt(plan.before.expansionRaw,observed.expansionRaw))
+                return Result::BlockedAfterStart;
+            ledger->second = next.ledger;
+            bits->second = (next.ledger.fields[ReceiptPolicy::TbcFlag] != FlagNone ? PaidExpansionBitTbc : 0) |
+                (next.ledger.fields[ReceiptPolicy::WrathFlag] != FlagNone ? PaidExpansionBitWrath : 0);
+        }
+        // Absolute already-committed balance, NOT a second ModifyMoney
+        // charge. SetMoney updates quest/achievement state. The mutable
+        // pre-debit OnPlayerMoneyChanged hook is intentionally not replayed
+        // after commit. Its compatibility policy remains a release blocker;
+        // this function has no runtime callers until reviewed.
+        player->SetMoney(observed.money);
+
+        auto const actual = CaptureExpansionPurchasePreimage(player);
+        if (!actual || actual->guid!=observed.guid || actual->account!=observed.account ||
+            actual->money!=observed.money || actual->rewardedMarkers!=observed.rewardedMarkers ||
+            actual->canonicalReceipt!=observed.expansionRaw)
+            return Result::BlockedAfterStart;
+        // No SaveToDB, slot release, phasing refresh or success message.
+        // The owner must settle all derived writes and the durable slot.
+        return Result::Applied;
+    }
+    catch (...)
+    {
+        return Result::BlockedAfterStart;
+    }
+#else
+    return ExpansionReconcileResult::Refused;
+#endif
 }
 
 PurchaseResult IndividualProgression::PurchaseExpansion(Player* player, uint8 eraValue, uint32 costCopper)
