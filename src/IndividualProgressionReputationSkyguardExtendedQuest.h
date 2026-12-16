@@ -56,7 +56,10 @@ constexpr bool MatchesReward(Row const& r, unsigned slot, Id faction, std::int32
 }
 constexpr bool ItemOnlyUnlogged(Row const& r)
 {
-    if (r.method != 0 || r.special != 1 || (r.flags & 4096) || r.startItem || r.sourceSpell)
+    // Only the reviewed one-time method-zero quest is added; retain the
+    // existing repeatable routes. Core must attest native NPC and items.
+    bool const oneTime = r.id == 11060 && r.special == 0;
+    if (r.method != 0 || (r.special != 1 && !oneTime) || (r.flags & 4096) || r.startItem || r.sourceSpell)
         return false;
     for (unsigned i=0; i<4; ++i)
         if (r.targets[i] || r.counts[i]) return false;

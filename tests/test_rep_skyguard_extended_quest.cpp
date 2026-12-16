@@ -10,7 +10,7 @@ int main()
         bool items=false, skyguard=false, ogrila=false;
         for (auto n:r.itemCounts) items |= n!=0;
         for (auto id:r.factions) { skyguard |= id==1031; ogrila |= id==1038; }
-        bool const unlogged=r.id==11006 || r.id==11074 || r.id==11027;
+        bool const unlogged=r.id==11006 || r.id==11074 || r.id==11027 || r.id==11060;
         assert(ItemOnlyUnlogged(r)==unlogged); ++checks;
         for (auto dest:{1031u,1038u,72u})
             for (unsigned f=0; f<4096; ++f)
@@ -34,11 +34,20 @@ int main()
             }
     }
     assert(!Find(11072)); ++checks;
-    // The method-zero one-time turn-in is not an unlogged repeatable.
+    // The reviewed one-time turn-in accepts native item/NPC evidence without a log.
     auto const* darkrune=Find(11060);
-    assert(darkrune && !ItemOnlyUnlogged(*darkrune)); ++checks;
+    assert(darkrune && ItemOnlyUnlogged(*darkrune)); ++checks;
     Facts oneTime{11060,1038,1038,23300,530,1,1,true,false,true,true,true,{}};
+    assert(Matches(oneTime)); ++checks;
+    oneTime.itemsPresent=false;
     assert(!Matches(oneTime)); ++checks;
+    oneTime.itemsPresent=true;
+    oneTime.giver=0;
+    assert(!Matches(oneTime)); ++checks;
+    oneTime.giver=23300;
+    oneTime.stage8=false;
+    assert(!Matches(oneTime)); ++checks;
+    oneTime.stage8=true;
     oneTime.logged=true;
     assert(Matches(oneTime)); ++checks;
     // Ensure all intended definitions are present exactly once.
