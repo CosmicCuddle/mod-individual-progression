@@ -35,6 +35,10 @@ std::optional<SourceEvidence> ResolveNormalSkyguardKill(Player* recipient,
 std::optional<SourceEvidence> ResolveNormalTerokkKill(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
     bool incremental, bool spillover);
+// Reviewed custom Murkblood escort ambush kill path.
+std::optional<SourceEvidence> ResolveNormalMurkbloodKill(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover);
 // Narrow early-race quest evidence pilot; not an exhaustive source list.
 std::optional<SourceEvidence> ResolveEarlyOwnCityQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,

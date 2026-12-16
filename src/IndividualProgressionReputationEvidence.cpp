@@ -6,6 +6,7 @@
 #include "IndividualProgressionReputationOutdoorPilot.h"
 #include "IndividualProgressionReputationNormalSkyguard.h"
 #include "IndividualProgressionReputationNormalTerokk.h"
+#include "IndividualProgressionReputationNormalMurkblood.h"
 #include "IndividualProgression.h"
 #include "CreatureData.h"
 #include "Map.h"
@@ -287,6 +288,49 @@ std::optional<SourceEvidence> ResolveNormalTerokkKill(Player* recipient,
     // The native kill recipient, including corpse credit, is authoritative.
     // Birth evidence remains valid if the victim moves across a zone boundary.
     if (!Normal::Matches(facts, origin.TerokkEvent))
+        return std::nullopt;
+
+    SourceEvidence proof;
+    proof.recipient = recipient;
+    proof.origin = origin;
+    proof.primary = primary;
+    proof.destination = destination;
+    proof.incremental = incremental;
+    proof.spillover = spillover;
+    proof.facts.bound = true;
+    proof.facts.eligible = true;
+    proof.facts.era = Policy::Era::Tbc;
+    proof.facts.route = Policy::Route::Ordinary;
+    proof.facts.minimum = 8;
+    return proof;
+}
+
+std::optional<SourceEvidence> ResolveNormalMurkbloodKill(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover)
+{
+    namespace Normal = IndividualProgressionReputationNormalMurkblood;
+    if (!recipient || !recipient->IsInWorld() || origin.Kind != ReputationRewardKind::Creature ||
+        !origin.MurkbloodOrigin.entry || origin.OriginalFaction != primary ||
+        !incremental || spillover || primary != destination ||
+        (destination != 978 && destination != 941))
+        return std::nullopt;
+
+    auto const* rep = sObjectMgr->GetReputationOnKilEntry(origin.SourceId);
+    if (!rep)
+        return std::nullopt;
+    auto const originalTeam = recipient->GetTeamId(true);
+    auto const team = originalTeam == TEAM_ALLIANCE ? Normal::Team::Alliance :
+        originalTeam == TEAM_HORDE ? Normal::Team::Horde : Normal::Team::Other;
+    Normal::NativeRow row{rep->RepFaction1, rep->RepFaction2,
+        rep->ReputationMaxCap1, rep->ReputationMaxCap2, rep->RepValue1, rep->RepValue2,
+        rep->IsTeamAward1, rep->IsTeamAward2, rep->TeamDependent};
+    bool const stage8 = sIndividualProgression->hasPassedProgression(recipient, PROGRESSION_PRE_TBC);
+    Normal::Facts facts{origin.SourceId, origin.CreatureBaseEntry, origin.MapId,
+        origin.InstanceId, origin.Difficulty, origin.SummonerCreatureEntry, primary, destination,
+        origin.SpawnId, team, incremental && !spillover, origin.HasCreatureLocation,
+        origin.NativeCreatureKillCredit, stage8};
+    if (!Normal::Matches(facts, origin.MurkbloodOrigin, row))
         return std::nullopt;
 
     SourceEvidence proof;
