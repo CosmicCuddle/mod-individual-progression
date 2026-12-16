@@ -1377,3 +1377,13 @@ Focused native tests require every completeness family independently, exercise t
 | Dependencies | Core ordered admission/writer fence, exact write-log, authoritative provenance, canonical expansion receipt, quest and memory reconciliation. |
 | Risks / status | No actual DB adapter or runtime calls; SaveToDB early return and dirty-list consumption verified on checkout. Schema is provisional, non-updater and unexecuted. No native tests. See [persistence checkpoint](ALT_PROGRESSION_PURCHASE_PERSISTENCE_2026-12-16.md). |
 | Rollback | No live changes; abandon isolated branch, retain previous branches and actual records. |
+
+## Character Services alt progression — disposable transaction harness (2026-12-16)
+
+| Field | Record |
+|---|---|
+| Intended behaviour | Test real Core DB transaction assembly for exact paid effects, stale preimage refusal, rollback and lost acknowledgement. |
+| Owning component | IP tests/db_harness/alt_purchase_transaction_builder.h, alt_purchase_transaction_harness.cpp, alt_purchase_assertions.sql, alt_purchase_fixtures.sql, recovered #184 keyed prototype. |
+| Dependencies | Fresh disposable MySQL8 with enforced CHECK, source-matched Core DB libraries, proposed six-table schema and seeded fixtures. Historical prototype not a production writer fence. |
+| Status | Source-only, no compile/DB execution; 8/8 historical blobs identical. Four new integration cases written, not passed. See [checkpoint](ALT_PROGRESSION_TRANSACTION_HARNESS_2026-12-16.md). |
+| Risks / rollback | No live writer/admission/memory coverage, no actual resolution/slot release. Never run on owner DB or backup. No auto-updater SQL; abandon isolated branch if rejected. |
