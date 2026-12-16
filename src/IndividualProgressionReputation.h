@@ -67,6 +67,10 @@ std::optional<SourceEvidence> ResolveNetherwingQuest(Player* recipient,
 std::optional<SourceEvidence> ResolveRegionalQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
     bool incremental, bool spillover);
+// Reviewed ordinary NPC-backed Consortium quest sources.
+std::optional<SourceEvidence> ResolveConsortiumQuest(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover);
 // Reviewed scripted escort completion rewards.
 std::optional<SourceEvidence> ResolveMurkbloodEscortQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
