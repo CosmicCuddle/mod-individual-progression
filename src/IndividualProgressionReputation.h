@@ -63,6 +63,10 @@ std::optional<SourceEvidence> ResolveSkyguardExtendedQuest(Player* recipient,
 std::optional<SourceEvidence> ResolveNetherwingQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
     bool incremental, bool spillover);
+// Reviewed NPC-backed Tranquillien and Sporeggar quest sources.
+std::optional<SourceEvidence> ResolveRegionalQuest(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover);
 // Reviewed scripted escort completion rewards.
 std::optional<SourceEvidence> ResolveMurkbloodEscortQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
