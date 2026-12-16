@@ -163,6 +163,8 @@ Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
         if (!resolved)
             resolved = ResolveSkyguardQuest(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)
+            resolved = ResolveSkyguardExtendedQuest(recipient, origin, primary, destination, incremental, spillover);
+        if (!resolved)
             resolved = ResolveMurkbloodEscortQuest(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)
             resolved = ResolveOrdinaryOutlandQuest(recipient, origin, primary, destination, incremental, spillover);

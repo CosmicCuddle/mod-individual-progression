@@ -4,6 +4,7 @@
 #include "IndividualProgressionReputationOrdinaryQuest.h"
 #include "IndividualProgressionReputationEscortQuest.h"
 #include "IndividualProgressionReputationSkyguardQuest.h"
+#include "IndividualProgressionReputationSkyguardExtendedQuest.h"
 #include "IndividualProgression.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -345,6 +346,85 @@ std::optional<SourceEvidence> ResolveSkyguardQuest(Player* recipient,
         logged, origin.QuestRequiredItemsPresent, true,
         sIndividualProgression->hasPassedProgression(recipient, PROGRESSION_PRE_TBC), counters};
     if (!Skyguard::Matches(facts))
+        return std::nullopt;
+
+    SourceEvidence proof;
+    proof.recipient = recipient;
+    proof.origin = origin;
+    proof.primary = primary;
+    proof.destination = destination;
+    proof.incremental = incremental;
+    proof.spillover = spillover;
+    proof.facts.bound = true;
+    proof.facts.eligible = true;
+    proof.facts.era = Policy::Era::Tbc;
+    proof.facts.route = Policy::Route::Ordinary;
+    proof.facts.minimum = 8;
+    return proof;
+}
+
+std::optional<SourceEvidence> ResolveSkyguardExtendedQuest(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover)
+{
+    namespace Extended = IndividualProgressionReputationSkyguardExtendedQuest;
+    if (!recipient || !recipient->IsInWorld() || !recipient->GetSession() ||
+        origin.Kind != ReputationRewardKind::Quest || origin.OriginalFaction != primary ||
+        primary != destination || (destination != 1031 && destination != 1038) ||
+        !incremental || spillover)
+        return std::nullopt;
+
+    auto const* row = Extended::Find(origin.SourceId);
+    if (!row)
+        return std::nullopt;
+    Quest const* quest = sObjectMgr->GetQuestTemplate(row->id);
+    if (!quest || quest->GetQuestId() != row->id || quest->GetQuestMethod() != row->method ||
+        quest->GetZoneOrSort() != int32(row->sort) || quest->GetQuestLevel() != 70 ||
+        quest->GetMinLevel() != 70 || quest->GetMaxLevel() || quest->GetFlags() != row->flags ||
+        quest->IsRepeatable() != bool(row->special & 1) || quest->IsDaily() != bool(row->flags & 4096) ||
+        quest->IsWeekly() || quest->IsMonthly() || quest->IsSeasonal() ||
+        quest->HasSpecialFlag(QUEST_SPECIAL_FLAGS_EXPLORATION_OR_EVENT) != bool(row->special & 2) ||
+        quest->GetAllowableRaces() != row->races || quest->GetRequiredClasses() != row->classes ||
+        quest->GetPrevQuestId() != int32(row->predecessor) || quest->GetNextQuestId() != row->next ||
+        quest->GetNextQuestInChain() != row->chain || quest->GetExclusiveGroup() != row->exclusive ||
+        quest->GetBreadcrumbForQuestId() || quest->GetRequiredSkill() != row->skill ||
+        quest->GetRequiredSkillValue() != row->skillPoints || quest->GetSrcItemId() != row->startItem ||
+        quest->GetSrcSpell() != row->sourceSpell || quest->GetRequiredMinRepFaction() != row->minRepFaction ||
+        quest->GetRequiredMinRepValue() != row->minRep || quest->GetRequiredMaxRepFaction() ||
+        quest->GetRequiredMaxRepValue() || quest->GetRepObjectiveFaction() ||
+        quest->GetRepObjectiveFaction2() || quest->GetPlayersSlain() || quest->GetTimeAllowed())
+        return std::nullopt;
+
+    static_assert(QUEST_REPUTATIONS_COUNT == 5 && QUEST_OBJECTIVES_COUNT == 4 &&
+        QUEST_ITEM_OBJECTIVES_COUNT == 6, "REP quest layout changed");
+    for (unsigned i = 0; i < QUEST_REPUTATIONS_COUNT; ++i)
+        if (!Extended::MatchesReward(*row, i, quest->RewardFactionId[i],
+            quest->RewardFactionValueId[i], quest->RewardFactionValueIdOverride[i]))
+            return std::nullopt;
+    for (unsigned i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
+        if (quest->RequiredNpcOrGo[i] != row->targets[i] ||
+            quest->RequiredNpcOrGoCount[i] != row->counts[i])
+            return std::nullopt;
+    for (unsigned i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+        if (quest->RequiredItemId[i] != row->items[i] ||
+            quest->RequiredItemCount[i] != row->itemCounts[i])
+            return std::nullopt;
+
+    uint16 const slot = recipient->FindQuestSlot(row->id);
+    bool const logged = slot < MAX_QUEST_LOG_SIZE && recipient->GetQuestSlotQuestId(slot) == row->id;
+    std::array<Extended::Id,4> counters{};
+    if (logged)
+        for (uint8 i = 0; i < counters.size(); ++i)
+            counters[i] = recipient->GetQuestSlotCounter(slot, i);
+    // The existing Core snapshot certifies the actual involved NPC before
+    // consumption, including native-eligible unlogged repeatable item hand-ins.
+    // Logged event/daily quests need that same native COMPLETE evidence.
+    // Resolve each native reward slot independently; do not synthesize a second gain.
+    Extended::Facts facts{origin.SourceId, primary, destination, origin.QuestTurnInCreatureEntry,
+        recipient->GetMapId(), recipient->getRaceMask(), recipient->getClassMask(), incremental && !spillover,
+        logged, origin.QuestRequiredItemsPresent, true,
+        sIndividualProgression->hasPassedProgression(recipient, PROGRESSION_PRE_TBC), counters};
+    if (!Extended::Matches(facts))
         return std::nullopt;
 
     SourceEvidence proof;

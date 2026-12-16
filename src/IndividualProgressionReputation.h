@@ -55,6 +55,10 @@ std::optional<SourceEvidence> ResolveVanillaCityQuest(Player* recipient,
 std::optional<SourceEvidence> ResolveSkyguardQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
     bool incremental, bool spillover);
+// Reviewed NPC-backed daily, repeatable and dual-faction Skyguard quests.
+std::optional<SourceEvidence> ResolveSkyguardExtendedQuest(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover);
 // Reviewed scripted escort completion rewards.
 std::optional<SourceEvidence> ResolveMurkbloodEscortQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
