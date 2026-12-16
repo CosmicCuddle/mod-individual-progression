@@ -1407,3 +1407,13 @@ Focused native tests require every completeness family independently, exercise t
 | Dependencies | Disposable MySQL8, real Core DB API, exclusive fixture writers, candidate schemas and fixture data. |
 | Status / risks | Source only, four scenarios written not executed; simulated memory proof, no production lease/writer/transaction integration. See [checkpoint](ALT_PROGRESSION_LEASED_PURCHASE_LIFECYCLE_2026-12-16.md). |
 | Rollback | Isolated test source; no live state. Never apply fixture to owner DB. |
+
+## Character Services alt progression — durable restart readback (2026-12-16)
+
+| Field | Record |
+|---|---|
+| Intended behaviour | Retain exact reservation fence and reconstruct pending operation after process exit; no repeated charge or implicit clearance. |
+| Owning component | IP tests/db_harness/alt_leased_restart_* and immutable harness_alt_reserved_fence; existing lease/lifecycle harnesses. |
+| Dependencies | Matched Core checked transaction branch b5eb7d8a, disposable MySQL8 schemas, exclusive fixture ownership. |
+| Status / risks | Source only, no native execution; simulated memory proof, no production takeover, actual crash or writer coverage. See [checkpoint](ALT_PROGRESSION_RESTART_READBACK_2026-12-16.md). |
+| Rollback | Isolated fixture only, no deployed changes. |
