@@ -40,7 +40,8 @@ bool SameOrigin(ReputationRewardContext const& a, ReputationRewardContext const&
         a.QuestRequiredItemsPresent == b.QuestRequiredItemsPresent &&
         a.CreatureZoneId == b.CreatureZoneId &&
         a.NativeCreatureKillCredit == b.NativeCreatureKillCredit &&
-        CreatureSummonReputation::SameObservation(a.SummonOrigin, b.SummonOrigin);
+        CreatureSummonReputation::SameObservation(a.SummonOrigin, b.SummonOrigin) &&
+        TerokkReputation::SameObservation(a.TerokkEvent, b.TerokkEvent);
 }
 Policy::Access ReadAccess(Player* player)
 {
@@ -148,6 +149,8 @@ Result EvaluateReward(Player* recipient, ReputationRewardContext const& origin,
             resolved = ResolveDirectOutdoorKill(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)
             resolved = ResolveNormalSkyguardKill(recipient, origin, primary, destination, incremental, spillover);
+        if (!resolved)
+            resolved = ResolveNormalTerokkKill(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)
             resolved = ResolveEarlyOwnCityQuest(recipient, origin, primary, destination, incremental, spillover);
         if (!resolved)

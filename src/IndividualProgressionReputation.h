@@ -31,6 +31,10 @@ std::optional<SourceEvidence> ResolveDirectOutdoorKill(Player* recipient,
 std::optional<SourceEvidence> ResolveNormalSkyguardKill(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
     bool incremental, bool spillover);
+// Reviewed normal Ancient Skull Pile event path; no global hook registration.
+std::optional<SourceEvidence> ResolveNormalTerokkKill(Player* recipient,
+    ReputationRewardContext const& origin, uint32 primary, uint32 destination,
+    bool incremental, bool spillover);
 // Narrow early-race quest evidence pilot; not an exhaustive source list.
 std::optional<SourceEvidence> ResolveEarlyOwnCityQuest(Player* recipient,
     ReputationRewardContext const& origin, uint32 primary, uint32 destination,
