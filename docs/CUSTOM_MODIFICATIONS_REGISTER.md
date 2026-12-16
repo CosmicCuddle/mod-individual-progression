@@ -1367,3 +1367,13 @@ Focused native tests require every completeness family independently, exercise t
 | Risks | Boolean proof fields are obligations of a future persistence adapter, not evidence. Do not manufacture proof from an async callback or raw quest marker. Process-local state does not survive restart; durable recovery mandatory. No terminal slot recycling implemented. |
 | Tests | Deferred cases for stale quote, insufficient gold, duplicate, partial effects, wrong owner, unknown result, verified commit/no-effect, and no expansion raw-stage grant. Not compiled/run. |
 | Rollback | No money, quest, settings, schema, DBC or live config writes; abandon isolated code before merge. |
+
+## Character Services alt progression — purchase readback and schema candidate (2026-12-16)
+
+| Field | Record |
+|---|---|
+| Intended behaviour | Exact purchase-owned effect comparison before acknowledgement; durable unresolved-operation slot and immutable evidence. |
+| Owning component | IP IndividualProgressionAltPurchaseReadback.h, tests/alt_purchase_readback.cpp and disposable tests/db_harness/alt_purchase_schema_candidate.sql. |
+| Dependencies | Core ordered admission/writer fence, exact write-log, authoritative provenance, canonical expansion receipt, quest and memory reconciliation. |
+| Risks / status | No actual DB adapter or runtime calls; SaveToDB early return and dirty-list consumption verified on checkout. Schema is provisional, non-updater and unexecuted. No native tests. See [persistence checkpoint](ALT_PROGRESSION_PURCHASE_PERSISTENCE_2026-12-16.md). |
+| Rollback | No live changes; abandon isolated branch, retain previous branches and actual records. |
