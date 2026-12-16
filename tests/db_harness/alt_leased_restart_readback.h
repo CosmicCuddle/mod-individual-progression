@@ -19,6 +19,34 @@ namespace AltSessionHarness
         std::uint32_t purchaseEpoch = 0;
     };
 
+    // Shared decoder for exact immutable operation records. Current revision
+    // interpretation belongs to the pending or resolved reader, not decoding.
+    inline std::optional<PendingRecord> DecodeRecord(Field* f,std::uint32_t guid)
+    {
+
+        for (unsigned i=0;i<22;++i)
+            if (i!=17 && f[i].IsNull()) return std::nullopt;
+        auto service=f[4].Get<uint32>();
+        auto start=f[5].Get<uint32>(),target=f[6].Get<uint32>(),ceiling=f[7].Get<uint32>();
+        if (service>4 || start>18 || target>18 || ceiling>18) return std::nullopt;
+        PendingRecord p;
+        p.owner={f[1].Get<uint32>(),f[2].Get<uint32>(),f[21].Get<std::string>()};
+        p.quote={f[0].Get<uint64>(),p.owner.guid,p.owner.account,f[3].Get<uint64>(),
+            static_cast<P::Service>(service),static_cast<uint8_t>(start),
+            static_cast<uint8_t>(target),static_cast<uint8_t>(ceiling),
+            f[8].Get<uint32>(),f[9].Get<uint64>(),f[10].Get<uint64>(),f[11].Get<uint64>(),f[12].Get<uint32>()};
+        p.before={p.owner.guid,p.owner.account,f[13].Get<uint32>(),f[14].Get<uint32>(),
+            f[15].Get<uint32>(),f[16].Get<uint64>(),!f[17].IsNull(),
+            f[17].IsNull()?std::string():f[17].Get<std::string>()};
+        p.purchaseEpoch=f[18].Get<uint32>();
+        p.reservedRevision=f[19].Get<uint64>();
+        p.activeRevision=f[20].Get<uint64>();
+        if (p.owner.guid!=guid || !p.purchaseEpoch || p.reservedRevision<2 ||
+            !ValidLeaseQuote(p.owner,p.reservedRevision,p.quote) ||
+            !P::ExpectedAfter(p.quote,p.before,p.purchaseEpoch))
+            return std::nullopt;
+        return p;
+    }
     // Restore exact original quote and preimage from immutable records,
     // not from a newly calculated price, mutable revision or live cache.
     inline std::optional<PendingRecord> ReadPending(std::uint32_t guid)
@@ -42,28 +70,9 @@ namespace AltSessionHarness
             " WHERE BINARY DATABASE()=BINARY 'ip_paid_harness' AND a.buyer_guid={}"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_resolution r WHERE r.operation_id=o.operation_id)",guid);
         if (!result || result->GetRowCount()!=1) return std::nullopt;
-        auto* f=result->Fetch();
-        for (unsigned i=0;i<22;++i)
-            if (i!=17 && f[i].IsNull()) return std::nullopt;
-        auto service=f[4].Get<uint32>();
-        auto start=f[5].Get<uint32>(),target=f[6].Get<uint32>(),ceiling=f[7].Get<uint32>();
-        if (service>4 || start>18 || target>18 || ceiling>18) return std::nullopt;
-        PendingRecord p;
-        p.owner={f[1].Get<uint32>(),f[2].Get<uint32>(),f[21].Get<std::string>()};
-        p.quote={f[0].Get<uint64>(),p.owner.guid,p.owner.account,f[3].Get<uint64>(),
-            static_cast<P::Service>(service),static_cast<uint8_t>(start),
-            static_cast<uint8_t>(target),static_cast<uint8_t>(ceiling),
-            f[8].Get<uint32>(),f[9].Get<uint64>(),f[10].Get<uint64>(),f[11].Get<uint64>(),f[12].Get<uint32>()};
-        p.before={p.owner.guid,p.owner.account,f[13].Get<uint32>(),f[14].Get<uint32>(),
-            f[15].Get<uint32>(),f[16].Get<uint64>(),!f[17].IsNull(),
-            f[17].IsNull()?std::string():f[17].Get<std::string>()};
-        p.purchaseEpoch=f[18].Get<uint32>();
-        p.reservedRevision=f[19].Get<uint64>();
-        p.activeRevision=f[20].Get<uint64>();
-        if (p.owner.guid!=guid || !p.purchaseEpoch || p.reservedRevision<2 ||
-            !ValidLeaseQuote(p.owner,p.reservedRevision,p.quote) ||
-            !P::ExpectedAfter(p.quote,p.before,p.purchaseEpoch) ||
-            (p.activeRevision!=p.reservedRevision && p.activeRevision!=p.reservedRevision+1))
+        auto p=DecodeRecord(result->Fetch(),guid);
+        if (!p || (p->activeRevision!=p->reservedRevision &&
+            p->activeRevision!=p->reservedRevision+1))
             return std::nullopt;
         return p;
     }
