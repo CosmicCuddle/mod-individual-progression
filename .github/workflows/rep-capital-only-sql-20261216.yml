@@ -1,0 +1,32 @@
+name: REP capital correction disposable MySQL
+on:
+  push:
+    branches: [qa/rep-capital-only-sql-20261216]
+permissions:
+  contents: read
+concurrency:
+  group: rep-capital-only-sql-20261216
+  cancel-in-progress: false
+jobs:
+  synthetic-mysql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: module
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/azerothcore-wotlk
+          ref: 020b2b3c41c439d4e85a3d93e12315f1bb761366
+          path: acore
+          sparse-checkout: data/sql/base/db_characters
+          persist-credentials: false
+      - name: Run isolated MySQL 8.0.46 tests
+        run: |
+          python3 -m py_compile module/tests/rep_capital/test_mysql.py
+          python3 module/tests/rep_capital/test_mysql.py module acore
+      - name: Safety boundary
+        if: always()
+        run: echo 'Synthetic identities, no private data, no exposed DB ports, no production connection or deployment.'
