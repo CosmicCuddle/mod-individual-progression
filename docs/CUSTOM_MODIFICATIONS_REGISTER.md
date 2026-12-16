@@ -1397,3 +1397,13 @@ Focused native tests require every completeness family independently, exercise t
 | Dependencies | Disposable MySQL8 enforced CHECK, real Core DB API, existing fixture schemas, verified eligibility, future writer/admission fence. |
 | Status / risks | Unexecuted test source, no production callers; active-slot recovery and exact effect/lease binding outstanding. Core retry/BEGIN/COMMIT check review documented. |
 | Rollback | No live state; abandon isolated fixture. Never apply to owner DB. See [checkpoint](ALT_PROGRESSION_DURABLE_LEASE_FIXTURE_2026-12-16.md). |
+
+## Character Services alt progression — leased effect and resolution fixture (2026-12-16)
+
+| Field | Record |
+|---|---|
+| Intended behaviour | One lease revision serializes exact purchase effect, journal and resolution; stale effects cannot charge after verified no-effect recovery. |
+| Owning component | IP tests/db_harness/alt_leased_*; previous lease, reservation and purchase-effect candidates. |
+| Dependencies | Disposable MySQL8, real Core DB API, exclusive fixture writers, candidate schemas and fixture data. |
+| Status / risks | Source only, four scenarios written not executed; simulated memory proof, no production lease/writer/transaction integration. See [checkpoint](ALT_PROGRESSION_LEASED_PURCHASE_LIFECYCLE_2026-12-16.md). |
+| Rollback | Isolated test source; no live state. Never apply fixture to owner DB. |
