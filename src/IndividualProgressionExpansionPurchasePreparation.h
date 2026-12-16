@@ -8,6 +8,21 @@
 
 namespace IndividualProgressionAltPurchase
 {
+    // An experimental snapshot supplies the initial RAW receipt once.
+    // Later rebind/worldport uses the previously validated IP cache as
+    // source, never historic login bytes or a fresh unordered DB read.
+    // Missing, invalid or mismatched state is never commissioned here.
+    inline IndividualProgressionReceiptPolicy::Decoded DecodeMatchingReceipt(
+        std::string_view sourceRaw, bool sourcePresent,
+        std::string_view playerRaw, bool playerPresent)
+    {
+        namespace R = IndividualProgressionReceiptPolicy;
+        auto decoded = R::DecodeRaw(sourceRaw,sourcePresent);
+        if (decoded && (!playerPresent || sourceRaw != playerRaw))
+            return {R::Status::Inconsistent,{}};
+        return decoded;
+    }
+
     // Captured from the exact live Player on its owning context, while
     // ALL conflicting writers are held. Provenance/travel come from the
     // separate authoritative durable snapshot, never inferred from quests.

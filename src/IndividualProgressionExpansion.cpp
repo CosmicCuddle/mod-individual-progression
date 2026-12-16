@@ -249,7 +249,37 @@ void IndividualProgression::LoadPaidExpansionEntitlement(Player* player)
         _paidExpansionLedgers.erase(guid);
         return;
     }
-    ReceiptPolicy::Decoded const ledger = ReadStrictPaidLedger(guid);
+    ReceiptPolicy::Decoded ledger;
+#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 3
+    if (player->HasPaidExpansionSnapshotLoad())
+    {
+        std::string sourceRaw, playerRaw;
+        bool sourcePresent = false;
+        if (!player->TakePaidExpansionSnapshotReceipt(sourceRaw,sourcePresent))
+        {
+            // Reconnect/worldport can run this hook again for the same
+            // Player. Never re-read old login bytes or replace a newer
+            // receipt from an unordered SELECT. Missing IP cache fails
+            // closed; never reconstruct from the permissive settings map.
+            std::shared_lock<std::shared_mutex> lock(_paidExpansionLock);
+            auto const it = _paidExpansionLedgers.find(guid);
+            if (it != _paidExpansionLedgers.end() && ReceiptPolicy::ValidLedger(it->second))
+            {
+                sourceRaw = ReceiptPolicy::Serialize(it->second);
+                sourcePresent = true;
+            }
+        }
+        bool const playerPresent = player->TryGetCachedPaidExpansionReceipt(playerRaw);
+        ledger = IndividualProgressionAltPurchase::DecodeMatchingReceipt(
+            sourceRaw,sourcePresent,playerRaw,playerPresent);
+    }
+    else
+#endif
+    {
+        // Preserve established behavior for nonexperimental logins and
+        // older supported Core builds.
+        ledger = ReadStrictPaidLedger(guid);
+    }
     uint8 bits = 0;
     if (ledger && RawStageBeforeMap(player) >= VanillaFinalStage)
     {

@@ -84,6 +84,15 @@ int main()
     changed=live; changed.money=plan->after.money;
     changed.canonicalReceipt=plan->after.expansionRaw;
     assert(!CanPrepareReconciliation(*plan,proof,plan->after,changed)); // no repeat application
+    namespace Ledger=IndividualProgressionReceiptPolicy;
+    auto initial=DecodeMatchingReceipt(plan->before.expansionRaw,true,plan->before.expansionRaw,true);
+    assert(initial && Ledger::Serialize(initial.ledger)==plan->before.expansionRaw);
+    assert(!DecodeMatchingReceipt({},false,plan->before.expansionRaw,true));
+    assert(!DecodeMatchingReceipt("0 0 0",true,plan->before.expansionRaw,true));
+    assert(!DecodeMatchingReceipt(plan->before.expansionRaw,true,{},false));
+    assert(!DecodeMatchingReceipt(plan->before.expansionRaw,true,plan->after.expansionRaw,true));
+    auto later=DecodeMatchingReceipt(plan->after.expansionRaw,true,plan->after.expansionRaw,true);
+    assert(later && Ledger::HasPaidReceipt(later.ledger,Ledger::Era::Tbc));
     proof.outcome=Outcome::Unknown;
     assert(!CanPrepareReconciliation(*plan,proof,plan->before,live));
     proof.outcome=Outcome::VerifiedNoEffect;
