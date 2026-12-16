@@ -31,7 +31,7 @@ static bool Predicate(std::string const& sql)
 static bool Execute(CharacterDatabaseTransaction tx)
 {
     // Waiting on a future is only allowed in this isolated executable.
-    return CharacterDatabase.AsyncCommitTransaction(std::move(tx)).m_future.get();
+    return CharacterDatabase.AsyncCommitTransactionOnce(std::move(tx)).m_future.get();
 }
 static uint64_t Epoch(Owner const& o)
 {
@@ -55,7 +55,7 @@ static void Run(unsigned i)
     if (!after) { Check(false,"invalid fixture expected effect"); return; }
     Check(Execute(Reserve(owner,1,q,before,epoch)),"reserve without effects");
     Check(Predicate(OwnedActive(owner,2)+" AND "+H::SnapshotPredicate(before)),"reservation preimage unchanged");
-    auto stale=Apply(owner,1,q,before,epoch);
+    auto stale=Apply(owner,3,q,before,epoch);
     Check(!Execute(std::move(stale)),"stale effect revision refused");
     // Inject failure AFTER journal insertion for travel; commit success for
     // TBC and bundle. Simulate lost acknowledgement by discarding success
@@ -98,8 +98,8 @@ static void Race()
     Check(Execute(Reserve(owner,1,q,before,epoch)),"race reserve");
     // Two workers race for the same lease revision. The loser must roll
     // back before it can change money, entitlements or operation state.
-    auto effect=CharacterDatabase.AsyncCommitTransaction(Apply(owner,2,q,before,epoch));
-    auto reject=CharacterDatabase.AsyncCommitTransaction(
+    auto effect=CharacterDatabase.AsyncCommitTransactionOnce(Apply(owner,2,q,before,epoch));
+    auto reject=CharacterDatabase.AsyncCommitTransactionOnce(
         ResolveFixture(owner,2,q,before,epoch,P::Outcome::VerifiedNoEffect,true));
     bool const effectAck=effect.m_future.get(), rejectAck=reject.m_future.get();
     Check(effectAck!=rejectAck,"one concurrent effect/rejection wins");
