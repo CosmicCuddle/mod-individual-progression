@@ -5,6 +5,7 @@
 #include <mutex>
 #if defined(COSMIC_REP_CAPITAL_HOOK_VERSION) && COSMIC_REP_CAPITAL_HOOK_VERSION >= 1
 #include "IndividualProgressionReputationVanillaQuestData.h"
+#include "IndividualProgressionCapitalClassicGrey.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "QuestDef.h"
@@ -35,12 +36,28 @@ bool ReviewedVanilla(uint32 id, uint32 destination)
         return false;
     auto const it = std::lower_bound(Data::Rows.begin(), Data::Rows.end(), id,
         [](Data::Row const& row, uint32 key) { return row.id < key; });
-    if (it == Data::Rows.end() || it->id != id)
-        return false;
     Quest const* quest = sObjectMgr->GetQuestTemplate(id);
     if (!quest || quest->GetQuestId() != id || quest->GetQuestLevel() <= 0 || quest->GetQuestLevel() > 60)
         return false;
     static_assert(QUEST_REPUTATIONS_COUNT == 5, "REP quest reward slot layout changed");
+    namespace Classic = IndividualProgressionCapitalClassicGrey;
+    if (quest->GetQuestLevel() <= 51)
+    {
+        if (auto const* row = Classic::Find(id, destination))
+        {
+            unsigned count = 0;
+            for (std::size_t i = 0; i < QUEST_REPUTATIONS_COUNT; ++i)
+                if (quest->RewardFactionId[i] == destination)
+                    ++count;
+            if (count == 1 && row->slot < QUEST_REPUTATIONS_COUNT &&
+                quest->RewardFactionId[row->slot] == destination &&
+                Classic::Matches(row, Classic::TitleHash(quest->GetTitle()), row->slot,
+                    quest->RewardFactionValueId[row->slot], quest->RewardFactionValueIdOverride[row->slot]))
+                return true;
+        }
+    }
+    if (it == Data::Rows.end() || it->id != id)
+        return false;
     unsigned matches = 0;
     for (std::size_t i = 0; i < QUEST_REPUTATIONS_COUNT; ++i)
     {
