@@ -1,0 +1,24 @@
+# Alt progression: travel, tariff and XP integration checkpoint
+
+Owner: CosmicCuddle. Planner v3.9 pp55–59, 80–83 and approved name/automatic reference amendment. Coordination #61. Source-only development; no native compilation or runtime enablement.
+
+## Verified repository baselines (not installed realm)
+- Core master 8f3cb2b254c821d9833a3b3027e498889accece2: `src/server/game/Entities/Player/Player.cpp` GiveXP around 2405; `PlayerQuest.cpp` reward around 766 and completion around 903.
+- IP master b7d1eaf2260b05266b29f7c30e2c5f87e87821d0: `src/IndividualProgressionPlayer.cpp` OnPlayerGiveXP around 301 and OnPlayerCompleteQuest around 668; `src/IndividualProgressionAwareness.cpp` npc_ipp_naxx40 and npc_ipp_tbc around 464–545.
+- Exact installed Core, IP and configuration not verified; no assumptions about newly deployed branches.
+
+## Travel and tariff pure policy
+- `src/IndividualProgressionAltTravelPolicy.h`: exact five-entry allowlist with taxi node / natural gate metadata (10583/79/6, 16227/80/6, 22931/166/8, 37888/383/8, 37915/384/8). 500000 copper, separate sales and entitlement reads. Viewer GUID must match confirmed receipt owner. Unknown/pending, foreign account, self reference and unverified human reference fail closed. A false result retains native visibility. No taxi-mask write, global phase change, or shared script override.
+- Eligibility for travel is independent of catch-up: a raw7 character can still need stage8 flight masters. Do not reuse the catch-up alternatives result if it filters out characters at raw7. Resolve reference qualification using fresh trusted account/provenance data. Preserve normal faction, other visibility/interaction checks and special-account behavior; exact runtime faction/interaction checks and per-viewer refresh still need review.
+- `src/IndividualProgressionAltTariffPolicy.h`: fixed approved copper prices, 15% ceiling-rounded bundle premium only for >=2 steps, raw ceiling <=7, one-step next only; expansion prices constants separate from catch-up. It consumes an already validated ceiling; not a purchase API or proof of individual eligibility.
+- Deferred test files: `tests/alt_travel_policy.cpp`, `tests/alt_tariff_policy.cpp`. No native compilation/run. No runtime call sites, DB/config changes, DBC changes or money deductions.
+
+## XP gap
+Core GiveXP uses global max level, reduced for a trial account; it loops over potentially multiple levels with rested/RaF bonuses. IP's existing OnPlayerGiveXP zeroes XP only if the player is already >=60 or >=70 at hook entry (or has reached bot cap). At 59/69 a large award can reach a later level if the global cap is raised. Do not raise live cap. OnPlayerBeforeGetLevelForXPGain changes the local current level, not maxLevel; do not abuse it as a cap. OnPlayerCanGiveLevel veto alone is not sufficient: GiveXP consumes nextLvlXP before attempting GiveLevel and loops on unchanged level if vetoed.
+
+Proposed narrow integration (not implemented): a separate script callback that can only reduce the local XP maxLevel after global/trial evaluation; preserve IP disabled/excluded/bot behavior and current effective-stage semantics, including TBC payment remaining raw7 until quest10259 reward and Wrath paid requirement. Decide personal cap from authoritative policy, not raw hidden quests alone. Keep ordinary XP lock, level-up commands and special accounts unchanged. Clamp accumulation safely, stop at cap, specify surplus XP treatment (recommend no banked beyond-cap overflow, confirm against expected behavior), log only granted XP, avoid double pet XP and preserve rested/RaF rules; test legitimate level veto and zero/invalid next-level XP. Review other XP callers and direct level paths before implementation.
+
+Quest reward currently uses global cap OR OnPlayerShouldBeRewardedWithMoneyInsteadOfExp before GiveXP, and IP OnPlayerCompleteQuest separately implements questMoneyAtLevelCap. At 60/70 under global80 this must be reconciled with the existing IP compensation so ordinary reward gold is not added twice or lost. No hook conversion or compensation deletion without parity proof. Test I07 at 59/60/69/70, personal cap and trial cap, quest and kill XP, pet XP, rest/RaF, zero XP, lock flags, approved bots/excluded/GM policies, purchase pending/confirmed, quest10259. Existing historical character level is never lowered by a cap change.
+
+## Next
+Verify installed revisions and actual config. Inspect exact Core write order and current holder/receipt model. Define one result-bearing operation with authoritative provenance and fresh quote validation. Then wire travel, tariff and personal cap into exact matching runtime branches with default-OFF controls. Maintain confirmed entitlement reads independently of disabling sales. Preserve prior branches. No SQL, native build, stable merge or production release authorized.
