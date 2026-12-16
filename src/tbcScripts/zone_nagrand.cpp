@@ -21,6 +21,8 @@
 #include "ScriptedCreature.h"
 #include "ScriptedEscortAI.h"
 #include "SpellInfo.h"
+#include "TemporarySummon.h"
+#include "MurkbloodReputationOrigin.h"
 
 // This script is for the escort quests "Totem of Kar'dash" (Alliance/Horde) in Nagrand.
 
@@ -85,6 +87,39 @@ static float kurenaiAmbushB3[] = { -1416.78f, 8504.90f, 8.10577f };
 static float magharAmbushA[] = { -1568.805786f, 8533.873047f, 1.958f };
 static float magharAmbushB[] = { -1491.554321f, 8506.483398f, 1.248f };
 
+// Observation only: keep the original summon arguments, return value and
+// callback order. Failed/unknown starts do not change native escort gameplay.
+class MurkbloodEscortReputationObserver
+{
+public:
+    static MurkbloodReputation::Encounter Observe(Creature* source, npc_escortAI* escort,
+        uint32 quest, uint32 wave, bool observedEscort)
+    {
+        if (!observedEscort || !source->IsInWorld() || !source->FindMap())
+            return {};
+        return {source->GetGUID().GetRawValue(), escort->GetEventStarterGUID().GetRawValue(),
+            source->GetSpawnId(), source->GetEntry(), quest, wave, source->GetMapId()};
+    }
+
+    static TempSummon* Summon(Creature* source, MurkbloodReputation::Encounter const& encounter,
+        uint32 entry, float x, float y, float z, float orientation, TempSummonType type, uint32 duration)
+    {
+        auto const* sourceMap = source->FindMap();
+        bool const sourceMatches = source->IsInWorld() && sourceMap &&
+            encounter.captiveGuid == source->GetGUID().GetRawValue() &&
+            encounter.map == source->GetMapId();
+
+        TempSummon* summon = source->SummonCreature(entry, x, y, z, orientation, type, duration);
+        if (summon && sourceMatches && summon->IsInWorld() && summon->FindMap() == sourceMap)
+            summon->_reputationMurkbloodOrigin = MurkbloodReputation::Capture(encounter,
+                entry, summon->GetEntry(), duration, summon->GetZoneId(),
+                summon->GetSummonerGUID().GetRawValue(), summon->GetSpawnId(), true, true,
+                type == TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT && summon->GetSummonType() == type && !summon->m_Properties);
+
+        return summon;
+    }
+};
+
 class npc_maghar_captive_ipp : public CreatureScript
 {
 public:
@@ -99,12 +134,18 @@ public:
                 creature->SetStandState(UNIT_STAND_STATE_STAND);
                 creature->SetFaction(FACTION_ESCORTEE_H_NEUTRAL_ACTIVE);
                 creature->SetWalk(true);
+                bool const wasEscorting = EscortAI->HasEscortState(STATE_ESCORT_ESCORTING);
                 EscortAI->Start(true, player->GetGUID(), quest);
+                bool const started = !wasEscorting && EscortAI->HasEscortState(STATE_ESCORT_ESCORTING) &&
+                    EscortAI->GetEventStarterGUID() == player->GetGUID();
                 creature->AI()->Talk(SAY_MAG_START);
+                auto const reputationEncounter = MurkbloodEscortReputationObserver::Observe(creature, EscortAI,
+                    QUEST_TOTEM_KARDASH_H, 0, started && EscortAI->HasEscortState(STATE_ESCORT_ESCORTING) &&
+                    EscortAI->GetEventStarterGUID() == player->GetGUID());
 
-                creature->SummonCreature(NPC_MURK_RAIDER, magharAmbushA[0] + 2.5f, magharAmbushA[1] - 2.5f, magharAmbushA[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
-                creature->SummonCreature(NPC_MURK_PUTRIFIER, magharAmbushA[0] - 2.5f, magharAmbushA[1] + 2.5f, magharAmbushA[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
-                creature->SummonCreature(NPC_MURK_BRUTE, magharAmbushA[0], magharAmbushA[1], magharAmbushA[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
+                MurkbloodEscortReputationObserver::Summon(creature, reputationEncounter, NPC_MURK_RAIDER, magharAmbushA[0] + 2.5f, magharAmbushA[1] - 2.5f, magharAmbushA[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
+                MurkbloodEscortReputationObserver::Summon(creature, reputationEncounter, NPC_MURK_PUTRIFIER, magharAmbushA[0] - 2.5f, magharAmbushA[1] + 2.5f, magharAmbushA[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
+                MurkbloodEscortReputationObserver::Summon(creature, reputationEncounter, NPC_MURK_BRUTE, magharAmbushA[0], magharAmbushA[1], magharAmbushA[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
             }
         }
         return true;
@@ -164,12 +205,14 @@ public:
                 }
                 case 6:
                 {
-                    if (Creature* temp = me->SummonCreature(NPC_MURK_PUTRIFIER, magharAmbushB[0], magharAmbushB[1], magharAmbushB[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000))
+                    auto const reputationEncounter = MurkbloodEscortReputationObserver::Observe(me, this,
+                        QUEST_TOTEM_KARDASH_H, waypointId, HasEscortState(STATE_ESCORT_ESCORTING));
+                    if (Creature* temp = MurkbloodEscortReputationObserver::Summon(me, reputationEncounter, NPC_MURK_PUTRIFIER, magharAmbushB[0], magharAmbushB[1], magharAmbushB[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000))
                         temp->AI()->Talk(SAY_PUTRIFIER_KILL);
 
-                    me->SummonCreature(NPC_MURK_PUTRIFIER, magharAmbushB[0] - 2.5f, magharAmbushB[1] - 2.5f, magharAmbushB[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
-                    me->SummonCreature(NPC_MURK_SCAVENGER, magharAmbushB[0] + 2.5f, magharAmbushB[1] + 2.5f, magharAmbushB[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
-                    me->SummonCreature(NPC_MURK_SCAVENGER, magharAmbushB[0] + 2.5f, magharAmbushB[1] - 2.5f, magharAmbushB[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
+                    MurkbloodEscortReputationObserver::Summon(me, reputationEncounter, NPC_MURK_PUTRIFIER, magharAmbushB[0] - 2.5f, magharAmbushB[1] - 2.5f, magharAmbushB[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
+                    MurkbloodEscortReputationObserver::Summon(me, reputationEncounter, NPC_MURK_SCAVENGER, magharAmbushB[0] + 2.5f, magharAmbushB[1] + 2.5f, magharAmbushB[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
+                    MurkbloodEscortReputationObserver::Summon(me, reputationEncounter, NPC_MURK_SCAVENGER, magharAmbushB[0] + 2.5f, magharAmbushB[1] - 2.5f, magharAmbushB[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
                     break;
                 }
                 case 11:
@@ -278,12 +321,18 @@ public:
                 creature->SetStandState(UNIT_STAND_STATE_STAND);
                 creature->SetFaction(FACTION_ESCORTEE_A_NEUTRAL_ACTIVE);
                 creature->SetWalk(true);
+                bool const wasEscorting = EscortAI->HasEscortState(STATE_ESCORT_ESCORTING);
                 EscortAI->Start(true, player->GetGUID(), quest);
+                bool const started = !wasEscorting && EscortAI->HasEscortState(STATE_ESCORT_ESCORTING) &&
+                    EscortAI->GetEventStarterGUID() == player->GetGUID();
                 creature->AI()->Talk(SAY_KUR_START);
+                auto const reputationEncounter = MurkbloodEscortReputationObserver::Observe(creature, EscortAI,
+                    QUEST_TOTEM_KARDASH_A, 0, started && EscortAI->HasEscortState(STATE_ESCORT_ESCORTING) &&
+                    EscortAI->GetEventStarterGUID() == player->GetGUID());
 
-                creature->SummonCreature(NPC_MURK_RAIDER, kurenaiAmbushA[0] + 2.5f, kurenaiAmbushA[1] - 2.5f, kurenaiAmbushA[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 50000);
-                creature->SummonCreature(NPC_MURK_BRUTE, kurenaiAmbushA[0] - 2.5f, kurenaiAmbushA[1] + 2.5f, kurenaiAmbushA[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 50000);
-                creature->SummonCreature(NPC_MURK_SCAVENGER, kurenaiAmbushA[0], kurenaiAmbushA[1], kurenaiAmbushA[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 50000);
+                MurkbloodEscortReputationObserver::Summon(creature, reputationEncounter, NPC_MURK_RAIDER, kurenaiAmbushA[0] + 2.5f, kurenaiAmbushA[1] - 2.5f, kurenaiAmbushA[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 50000);
+                MurkbloodEscortReputationObserver::Summon(creature, reputationEncounter, NPC_MURK_BRUTE, kurenaiAmbushA[0] - 2.5f, kurenaiAmbushA[1] + 2.5f, kurenaiAmbushA[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 50000);
+                MurkbloodEscortReputationObserver::Summon(creature, reputationEncounter, NPC_MURK_SCAVENGER, kurenaiAmbushA[0], kurenaiAmbushA[1], kurenaiAmbushA[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 50000);
             }
         }
         return true;
@@ -348,12 +397,14 @@ public:
                 }
                 case 9:
                 {
-                    if (Creature* cr = me->SummonCreature(NPC_MURK_BRUTE, kurenaiAmbushB1[0], kurenaiAmbushB1[1], kurenaiAmbushB1[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000))
+                    auto const reputationEncounter = MurkbloodEscortReputationObserver::Observe(me, this,
+                        QUEST_TOTEM_KARDASH_A, waypointId, HasEscortState(STATE_ESCORT_ESCORTING));
+                    if (Creature* cr = MurkbloodEscortReputationObserver::Summon(me, reputationEncounter, NPC_MURK_BRUTE, kurenaiAmbushB1[0], kurenaiAmbushB1[1], kurenaiAmbushB1[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000))
                         cr->AI()->Talk(SAY_BRUTE_KILL);
 
-                    me->SummonCreature(NPC_MURK_BRUTE, kurenaiAmbushB1[0], kurenaiAmbushB1[1], kurenaiAmbushB1[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
-                    me->SummonCreature(NPC_MURK_PUTRIFIER, kurenaiAmbushB2[0], kurenaiAmbushB2[1], kurenaiAmbushB2[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
-                    me->SummonCreature(NPC_MURK_PUTRIFIER, kurenaiAmbushB3[0], kurenaiAmbushB3[1], kurenaiAmbushB3[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
+                    MurkbloodEscortReputationObserver::Summon(me, reputationEncounter, NPC_MURK_BRUTE, kurenaiAmbushB1[0], kurenaiAmbushB1[1], kurenaiAmbushB1[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
+                    MurkbloodEscortReputationObserver::Summon(me, reputationEncounter, NPC_MURK_PUTRIFIER, kurenaiAmbushB2[0], kurenaiAmbushB2[1], kurenaiAmbushB2[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
+                    MurkbloodEscortReputationObserver::Summon(me, reputationEncounter, NPC_MURK_PUTRIFIER, kurenaiAmbushB3[0], kurenaiAmbushB3[1], kurenaiAmbushB3[2], 0.0f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 25000);
                     break;
                 }
                 case 10:

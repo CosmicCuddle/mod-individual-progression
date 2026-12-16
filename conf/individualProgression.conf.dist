@@ -789,6 +789,20 @@ IndividualProgression.ExcludedAccountsRegex = ""
 #
 IndividualProgression.EnableAllSpellRanks = 0
 
+# Temporary REP Balance & Gates trial settings (remove after accepted gameplay testing).
+# These settings are read at startup and config reload. The draft policy is
+# deliberately NOT registered until source coverage and integration are reviewed.
+# Balance.Enabled only controls the positive city quest/kill rate reductions.
+# Mandatory expansion gates and positive city spillover prevention do NOT depend
+# on this switch; the fixed grey Vanilla quest rate (0.50) and kill rate (0.75)
+# are not independently configurable. Natural reputation and losses unchanged.
+IndividualProgression.Reputation.Balance.Enabled = 1
+
+# Ordinary positive capital-city quest reward multiplier, valid range 0 to 1.
+# Invalid/non-finite values use 0.75. Grey eligible Vanilla quests use 0.50
+# instead of this multiplier (never multiply both). City spells are not scaled.
+IndividualProgression.Reputation.CityQuestRate = 0.75
+
 # IndividualProgression.EnableSetRepCommand
 #
 #        Description: Enable the .ip setrep command for normal AND gm accounts
