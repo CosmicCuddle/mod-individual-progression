@@ -37,3 +37,19 @@ CREATE TABLE harness_alt_lease_assertion (
     PRIMARY KEY (claim_token,phase),
     CHECK (ok = 1)
 ) ENGINE=InnoDB;
+
+-- Immutable reservation fence, persisted before purchase effects. Recovery
+-- cannot infer the reserved revision from a mutable active lease row.
+CREATE TABLE harness_alt_reserved_fence (
+    operation_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    buyer_guid INT UNSIGNED NOT NULL,
+    account_id INT UNSIGNED NOT NULL,
+    lease_epoch BIGINT UNSIGNED NOT NULL,
+    reserved_revision BIGINT UNSIGNED NOT NULL,
+    claim_token BINARY(16) NOT NULL,
+    CONSTRAINT harness_alt_reserved_operation FOREIGN KEY (buyer_guid,operation_id)
+        REFERENCES ip_alt_operation(buyer_guid,operation_id),
+    CONSTRAINT harness_alt_reserved_epoch FOREIGN KEY (buyer_guid,account_id,lease_epoch)
+        REFERENCES harness_alt_lease_epoch(guid,account_id,epoch),
+    CHECK (reserved_revision > 1)
+) ENGINE=InnoDB;
