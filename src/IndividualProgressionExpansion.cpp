@@ -329,22 +329,57 @@ std::optional<IndividualProgressionAltPurchase::PreparedExpansion> IndividualPro
     if (eligible != PurchaseResult::Success)
         return std::nullopt;
 
+    auto live = CaptureExpansionPurchasePreimage(player);
+    if (!live) return std::nullopt;
+    // No ModifyMoney, settings write, flag grant, quest grant, SaveToDB
+    // or success message here. The durable adapter must next reserve and
+    // settle the operation, verify exact readback, then reconcile Player.
+    return P::PrepareExpansion(shown,fresh,fencedBefore,*live,eligible,purchaseEpoch);
+}
+
+std::optional<IndividualProgressionAltPurchase::LiveExpansionPreimage>
+IndividualProgression::CaptureExpansionPurchasePreimage(Player* player)
+{
+    namespace P = IndividualProgressionAltPurchase;
+    if (!player || !player->GetSession() || !PaidExpansionStoreSaving())
+        return std::nullopt;
+#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 1
     P::LiveExpansionPreimage live{player->GetGUID().GetCounter(),
         player->GetSession()->GetAccountId(),player->GetMoney(),0,{}};
     for (uint8 stage=1; stage<=LastSupportedStage; ++stage)
         if (player->GetQuestStatus(66000+stage)==QUEST_STATUS_REWARDED)
             live.rewardedMarkers |= P::StageBit(stage);
+    if (!player->TryGetCachedPaidExpansionReceipt(live.canonicalReceipt))
+        return std::nullopt;
     {
         std::shared_lock<std::shared_mutex> lock(_paidExpansionLock);
         auto const it = _paidExpansionLedgers.find(live.guid);
-        if (it == _paidExpansionLedgers.end() || !ReceiptPolicy::ValidLedger(it->second))
+        if (it == _paidExpansionLedgers.end() || !ReceiptPolicy::ValidLedger(it->second) ||
+            ReceiptPolicy::Serialize(it->second) != live.canonicalReceipt)
             return std::nullopt;
-        live.canonicalReceipt = ReceiptPolicy::Serialize(it->second);
+        auto const bits = _paidExpansionFlags.find(live.guid);
+        uint8 const actual = bits == _paidExpansionFlags.end() ? 0 : bits->second;
+        uint8 const expected = (it->second.fields[ReceiptPolicy::TbcFlag] != FlagNone ? PaidExpansionBitTbc : 0) |
+            (it->second.fields[ReceiptPolicy::WrathFlag] != FlagNone ? PaidExpansionBitWrath : 0);
+        if (actual != expected) return std::nullopt;
     }
-    // No ModifyMoney, settings write, flag grant, quest grant, SaveToDB
-    // or success message here. The durable adapter must next reserve and
-    // settle the operation, verify exact readback, then reconcile Player.
-    return P::PrepareExpansion(shown,fresh,fencedBefore,live,eligible,purchaseEpoch);
+    return live;
+#else
+    // Older cores cannot attest the current paid settings cache without
+    // implicit creation. Do not fall back to the login receipt or DB read.
+    return std::nullopt;
+#endif
+}
+
+bool IndividualProgression::CanPrepareExpansionReconciliation(Player* player,
+    IndividualProgressionAltPurchase::PreparedExpansion const& plan,
+    IndividualProgressionAltPurchase::ExpansionSettlement const& settlement,
+    IndividualProgressionAltPurchase::Snapshot const& observed)
+{
+    // Exact current Player context and durable lease are caller obligations.
+    // No writes, money hooks, phasing, or success acknowledgement here.
+    auto live = CaptureExpansionPurchasePreimage(player);
+    return live && IndividualProgressionAltPurchase::CanPrepareReconciliation(plan,settlement,observed,*live);
 }
 
 PurchaseResult IndividualProgression::PurchaseExpansion(Player* player, uint8 eraValue, uint32 costCopper)

@@ -67,4 +67,26 @@ int main()
     auto w=PrepareExpansion(wrath,wrath,wrathDb,wrathLive,R::Success,456);
     assert(w && w->after.money==5000000 && w->after.rewardedMarkers==8191 &&
         w->after.expansionRaw=="1 1 0 1 25000000 123 75000000 456 ");
+
+    ExpansionSettlement proof{200,1,42,9,4,6,Outcome::VerifiedCommit,true,true,true};
+    assert(CanPrepareReconciliation(*plan,proof,plan->after,live));
+    auto partial=proof; partial.exactJournal=false;
+    assert(!CanPrepareReconciliation(*plan,partial,plan->after,live));
+    partial=proof; ++partial.sessionEpoch;
+    assert(!CanPrepareReconciliation(*plan,partial,plan->after,live));
+    partial=proof; ++partial.observedRevision;
+    assert(!CanPrepareReconciliation(*plan,partial,plan->after,live));
+    partial=proof; partial.currentOwnerAndWriterFence=false;
+    assert(!CanPrepareReconciliation(*plan,partial,plan->after,live));
+    assert(!CanPrepareReconciliation(*plan,proof,plan->before,live));
+    auto changedPlan=*plan; ++changedPlan.after.money;
+    assert(!CanPrepareReconciliation(changedPlan,proof,changedPlan.after,live));
+    changed=live; changed.money=plan->after.money;
+    changed.canonicalReceipt=plan->after.expansionRaw;
+    assert(!CanPrepareReconciliation(*plan,proof,plan->after,changed)); // no repeat application
+    proof.outcome=Outcome::Unknown;
+    assert(!CanPrepareReconciliation(*plan,proof,plan->before,live));
+    proof.outcome=Outcome::VerifiedNoEffect;
+    assert(CanPrepareReconciliation(*plan,proof,plan->before,live));
+    assert(!CanPrepareReconciliation(*plan,proof,plan->after,live));
 }

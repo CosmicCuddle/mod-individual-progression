@@ -599,6 +599,10 @@ public:
         IndividualProgressionAltPurchase::Quote const& fresh,
         IndividualProgressionAltPurchase::Snapshot const& fencedBefore,
         uint32 purchaseEpoch);
+    bool CanPrepareExpansionReconciliation(Player* player,
+        IndividualProgressionAltPurchase::PreparedExpansion const& plan,
+        IndividualProgressionAltPurchase::ExpansionSettlement const& settlement,
+        IndividualProgressionAltPurchase::Snapshot const& observed);
     uint8 GetMaxServiceGrantableStage(Player* player);
     // Account maximum for unlock checks: identical to GetAccountProgression
     // when the feature is OFF; an unpaid stage 13 counts as 12 when ON.
@@ -629,6 +633,7 @@ private:
     IndividualProgressionExpansionPolicy::CharacterFacts GetExpansionFacts(Player* player);
     uint8 GetConfiguredStartStage(Player* player) const;
     void SetPaidExpansionFlag(Player* player, uint32 index, uint32 value);
+    std::optional<IndividualProgressionAltPurchase::LiveExpansionPreimage> CaptureExpansionPurchasePreimage(Player* player);
     std::unordered_map<uint32, uint8> _paidExpansionFlags;
     // Missing or invalid RAW settings are unknown, never free purchases.
     std::unordered_map<uint32, IndividualProgressionReceiptPolicy::Ledger> _paidExpansionLedgers;

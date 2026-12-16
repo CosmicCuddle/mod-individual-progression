@@ -4,6 +4,7 @@
 #include "IndividualProgressionAltPurchaseReadback.h"
 #include "IndividualProgressionExpansionPolicy.h"
 #include <utility>
+#include <limits>
 
 namespace IndividualProgressionAltPurchase
 {
@@ -49,6 +50,55 @@ namespace IndividualProgressionAltPurchase
         auto after = ExpectedAfter(fresh,durable,purchaseEpoch);
         if (!after) return std::nullopt;
         return PreparedExpansion{fresh,durable,std::move(*after),purchaseEpoch};
+    }
+
+    // Evidence must come from the matched durable adapter, not a gossip
+    // request, successful callback, timeout, or caller-invented revision.
+    struct ExpansionSettlement
+    {
+        std::uint64_t operationId;
+        std::uint32_t guid;
+        std::uint32_t account;
+        std::uint64_t sessionEpoch;
+        std::uint64_t originalRevision;
+        std::uint64_t observedRevision;
+        Outcome outcome;
+        bool exactJournal;
+        bool currentOwnerAndWriterFence;
+        bool reservationIdentityVerified;
+    };
+
+    // A non-mutating authorization to PREPARE reconciliation. It never
+    // grants access, acknowledges memory recovery, or releases the lane.
+    // For commits, inspect the effect under its still-held reservation
+    // (+2 from pre-reservation). For rejection, require positive durable
+    // no-effect settlement (+2), not absence of an effect journal alone.
+    inline bool CanPrepareReconciliation(PreparedExpansion const& plan,
+        ExpansionSettlement const& evidence, Snapshot const& observed,
+        LiveExpansionPreimage const& live)
+    {
+        auto const expected = ExpectedAfter(plan.quote,plan.before,plan.purchaseEpoch);
+        if (!expected || !SameSnapshot(*expected,plan.after) ||
+            (plan.quote.service != Service::Tbc && plan.quote.service != Service::Wrath) ||
+            evidence.operationId != plan.quote.operationId ||
+            evidence.guid != plan.quote.buyerGuid ||
+            evidence.account != plan.quote.account ||
+            evidence.sessionEpoch != plan.quote.sessionEpoch ||
+            !evidence.originalRevision ||
+            evidence.originalRevision > std::numeric_limits<std::uint64_t>::max()-2 ||
+            evidence.observedRevision != evidence.originalRevision+2 ||
+            !evidence.exactJournal || !evidence.currentOwnerAndWriterFence ||
+            !evidence.reservationIdentityVerified)
+            return false;
+        if (live.guid != plan.before.guid || live.account != plan.before.account ||
+            live.money != plan.before.money || live.rewardedMarkers != plan.before.rewardedMarkers ||
+            live.canonicalReceipt != plan.before.expansionRaw)
+            return false; // do not repair unexpected live state by overwriting it
+        if (evidence.outcome == Outcome::VerifiedCommit)
+            return SameSnapshot(observed,plan.after);
+        if (evidence.outcome == Outcome::VerifiedNoEffect)
+            return SameSnapshot(observed,plan.before);
+        return false;
     }
 }
 
