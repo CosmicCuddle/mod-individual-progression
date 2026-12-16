@@ -1,7 +1,8 @@
 // Deferred real DB test source. Fresh disposable ip_paid_harness only.
 // Apply historical fixture, alt_purchase_schema_candidate.sql and
-// alt_session_lease_schema.sql before running. No compile/run authorized.
-#include "alt_session_lease_transactions.h"
+// alt_purchase_assertions.sql, alt_purchase_fixtures.sql, alt_session_lease_schema.sql
+// and alt_session_lease_fixtures.sql before running. No compile/run authorized.
+#include "alt_session_purchase_reservation.h"
 #include "MySQLThreading.h"
 #include "QueryResult.h"
 #include "Field.h"
@@ -52,6 +53,7 @@ int main(int argc,char** argv)
     if (!Predicate("BINARY DATABASE()=BINARY 'ip_paid_harness'"
         " AND EXISTS (SELECT 1 FROM characters WHERE guid=1205 AND account=1)"
         " AND EXISTS (SELECT 1 FROM ip_alt_active_operation WHERE buyer_guid=1204)"
+        " AND EXISTS (SELECT 1 FROM characters WHERE guid=1206 AND account=1 AND money=40000000)"
         " AND NOT EXISTS (SELECT 1 FROM harness_alt_lease_epoch)"))
     { CharacterDatabase.Close(); MySQL::Library_End(); return 2; }
     Owner a{1205,1,"00000000000000000000000000000001"};
@@ -76,6 +78,30 @@ int main(int argc,char** argv)
     Check(!Execute(Release(winner,1)) && Predicate(OwnedActive(next,1)),"old lease cannot retire new session");
     Check(Execute(Release(next,1)),"retire second session");
     Check(Predicate("NOT EXISTS (SELECT 1 FROM harness_alt_lease_active)"),"no active lease remains");
+    Owner buyer{1206,1,"00000000000000000000000000000006"};
+    Check(Execute(Claim(buyer)),"purchase buyer claims durable lease");
+    auto const buyerEpoch=Epoch(buyer);
+    P::Quote quote{206,1206,1,buyerEpoch,P::Service::Tbc,7,7,0,0,0,1,1,25000000};
+    P::Snapshot before{1206,1,40000000,127,0,0,true,"0 0 0 1 0 0 0 0 "};
+    if (buyerEpoch)
+    {
+        auto stale=quote; stale.sessionEpoch++;
+        Check(!Execute(Reserve(buyer,1,stale,before,1800000000)) &&
+            Predicate(OwnedActive(buyer,1)),"wrong epoch cannot reserve");
+        Check(Execute(Reserve(buyer,1,quote,before,1800000000)),"reserve exact operation");
+        Check(Predicate(OwnedActive(buyer,2)) &&
+            Predicate(H::ReservationPredicate(quote,before,1800000000)) &&
+            Predicate(H::SnapshotPredicate(before)),"reservation durable without debit or grant");
+        auto overlap=quote; overlap.operationId++;
+        Check(!Execute(Reserve(buyer,2,overlap,before,1800000000)) &&
+            Predicate(OwnedActive(buyer,2)),"overlapping operation refused with revision unchanged");
+        Check(!Execute(Release(buyer,2)) && Predicate(OwnedActive(buyer,2)),
+            "unresolved reservation prevents lease retirement");
+        Owner reconnect{1206,1,"00000000000000000000000000000007"};
+        Check(!Execute(Claim(reconnect)) && !Epoch(reconnect),"unresolved purchase blocks reconnect");
+        // Deliberately retain the reservation and lease for future recovery.
+        // No synthetic resolution or deletion of a pending operation.
+    } else Check(false,"buyer epoch unavailable");
     CharacterDatabase.Close(); MySQL::Library_End();
     return failures ? 1 : 0;
 }
