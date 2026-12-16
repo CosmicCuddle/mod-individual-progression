@@ -1,8 +1,9 @@
 // Deferred two-process fixture; no native build or DB execution approved.
-// Run seed then recover in separate processes on a fresh disposable database.
+// Run seed / resolve-only / retire-only / resume as separate processes,
+// or seed / recover for the original two-process scenario.
 // Previous seed must have exited and no other process may own the fixtures.
 // This tests durable readback, not a real crash, network loss or live takeover.
-#include "alt_leased_restart_readback.h"
+#include "alt_resolved_restart_readback.h"
 #include "MySQLThreading.h"
 #include <cstdio>
 #include <sstream>
@@ -58,7 +59,7 @@ static void Seed(std::uint32_t guid,bool commit)
     // Deliberately do not resolve or retire. No in-memory record survives
     // process exit. The next invocation must recover from database records.
 }
-static void Recover(std::uint32_t guid,bool commit)
+static void Recover(std::uint32_t guid,bool commit,bool stopAfterResolution)
 {
     auto pending=ReadPending(guid);
     if (!Check(bool(pending),"read immutable pending operation after seed exit")) return;
@@ -77,12 +78,17 @@ static void Recover(std::uint32_t guid,bool commit)
     if (!after) { Check(false,"missing expected effects"); return; }
     if (!Check(Execute(ResolveFixture(p.owner,p.reservedRevision,p.quote,p.before,
         p.purchaseEpoch,outcome,true)),"resolve under exact persisted fence")) return;
-    Check(!ReadPending(guid) && Predicate(ClearOperation(p.owner)),"no unresolved slot after resolution");
+    auto resolved=ReadResolved(guid,p.quote.operationId);
+    if (!Check(resolved && !resolved->retired && ObserveResolved(*resolved),
+        "positive resolved evidence after resolution")) return;
     Check(Predicate(H::SnapshotPredicate(commit?*after:p.before)),"correct money and ownership after recovery");
     Check(!Execute(Apply(p.owner,p.reservedRevision,p.quote,p.before,p.purchaseEpoch)),
         "delayed old effect cannot apply after recovery");
-    auto finalRevision=p.reservedRevision+(commit?2:1);
-    Check(Execute(Release(p.owner,finalRevision)),"retire recovered old session");
+    if (stopAfterResolution) return;
+    auto finalRevision=resolved->finalRevision;
+    Check(Execute(RetireResolved(*resolved)),"retire recovered old session");
+    auto retired=ReadResolved(guid,p.quote.operationId);
+    if (!Check(retired && retired->retired && ObserveResolved(*retired),"positive retirement evidence")) return;
     Owner next{guid,1,commit?"00000000000000000000000000000214":"00000000000000000000000000000215"};
     if (!Check(Execute(Claim(next)),"fresh session admitted")) return;
     auto r=CharacterDatabase.Query(ExactEpoch(next));
@@ -91,11 +97,41 @@ static void Recover(std::uint32_t guid,bool commit)
         "old session cannot retire replacement");
     Check(Execute(Release(next,1)),"retire replacement fixture session");
 }
+static void ResumeRetirement(std::uint32_t guid,bool commit,bool stopAfterRetirement)
+{
+    auto operation=guid-1000u;
+    auto resolved=ReadResolved(guid,operation);
+    if (!Check(resolved && ObserveResolved(*resolved) &&
+        resolved->outcome==(commit?P::Outcome::VerifiedCommit:P::Outcome::VerifiedNoEffect),
+        "restore resolved evidence after process exit")) return;
+    auto p=resolved->purchase;
+    auto altered=*resolved;
+    altered.finalRevision++;
+    Check(!ObserveResolved(altered),"altered retirement revision refused");
+    if (!resolved->retired)
+    {
+        // Ignore ack; only durable release record proves retirement.
+        (void)Execute(RetireResolved(*resolved));
+        resolved=ReadResolved(guid,operation);
+        if (!Check(resolved && resolved->retired && ObserveResolved(*resolved),
+            "verify retirement from DB, not acknowledgement")) return;
+    }
+    if (stopAfterRetirement) return;
+    Owner next{guid,1,commit?"00000000000000000000000000000214":"00000000000000000000000000000215"};
+    (void)Execute(Claim(next));
+    if (!Check(Predicate(OwnedActive(next,1)),"fresh claim positively verified")) return;
+    Check(!ReadResolved(guid,operation),"old resolved evidence unavailable under new owner");
+    Check(!Execute(Release(p.owner,resolved->finalRevision)) && Predicate(OwnedActive(next,1)),
+        "stale retirement cannot delete new owner");
+    Check(!Execute(Apply(p.owner,p.reservedRevision,p.quote,p.before,p.purchaseEpoch)),
+        "stale effect cannot charge replacement");
+    Check(Execute(Release(next,1)),"retire replacement fixture session");
+}
 int main(int argc,char** argv)
 {
     if (argc!=3 || !SafeConnection(argv[1])) return 2;
     std::string mode=argv[2];
-    if (mode!="seed" && mode!="recover") return 2;
+    if (mode!="seed" && mode!="recover" && mode!="resolve-only" && mode!="retire-only" && mode!="resume") return 2;
     MySQL::Library_Init();
     CharacterDatabase.SetConnectionInfo(argv[1],2,1);
     if (CharacterDatabase.Open() || !CharacterDatabase.PrepareStatements()) return 2;
@@ -105,12 +141,14 @@ int main(int argc,char** argv)
         safe=Predicate("NOT EXISTS (SELECT 1 FROM harness_alt_lease_epoch WHERE guid IN (1214,1215))"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_operation WHERE buyer_guid IN (1214,1215))"
             " AND (SELECT COUNT(*) FROM characters WHERE guid IN (1214,1215) AND money=40000000)=2");
-    if (safe && mode=="recover")
+    if (safe && (mode=="recover" || mode=="resolve-only"))
         safe=Predicate("(SELECT COUNT(*) FROM ip_alt_active_operation WHERE buyer_guid IN (1214,1215))=2");
     if (safe)
     {
         if (mode=="seed") { Seed(1214,true); Seed(1215,false); }
-        else { Recover(1214,true); Recover(1215,false); }
+        else if (mode=="recover" || mode=="resolve-only")
+        { Recover(1214,true,mode=="resolve-only"); Recover(1215,false,mode=="resolve-only"); }
+        else { ResumeRetirement(1214,true,mode=="retire-only"); ResumeRetirement(1215,false,mode=="retire-only"); }
     }
     CharacterDatabase.Close(); MySQL::Library_End();
     return !safe?2:failures?1:0;
