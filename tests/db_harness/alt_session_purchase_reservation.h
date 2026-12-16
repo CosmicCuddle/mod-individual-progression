@@ -9,12 +9,24 @@ namespace AltSessionHarness
     namespace P = IndividualProgressionAltPurchase;
     namespace H = AltPurchaseHarness;
 
+    inline std::string ExactReservationFence(Owner const& o, std::uint64_t reservedRevision,
+        P::Quote const& q)
+    {
+        if (!Valid(o) || reservedRevision < 2 || q.buyerGuid != o.guid ||
+            q.account != o.account || !q.sessionEpoch)
+            throw std::invalid_argument("invalid reservation fence");
+        return StringFormat("EXISTS (SELECT 1 FROM harness_alt_reserved_fence WHERE operation_id={}"
+            " AND buyer_guid={} AND account_id={} AND lease_epoch={} AND reserved_revision={}"
+            " AND claim_token=UNHEX('{}'))",
+            q.operationId,o.guid,o.account,q.sessionEpoch,reservedRevision,o.token);
+    }
+
     // Only after external fresh eligibility/quote validation and draining prior
     // writers. This is a fixture builder, not the production eligibility owner.
     inline CharacterDatabaseTransaction Reserve(Owner const& o, std::uint64_t revision,
         P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch)
     {
-        if (!Valid(o) || !revision || revision == std::numeric_limits<std::uint64_t>::max() ||
+        if (!Valid(o) || !revision || revision > std::numeric_limits<std::uint64_t>::max()-4 ||
             !epoch || q.buyerGuid != o.guid || q.account != o.account ||
             !P::ExpectedAfter(q,before,epoch))
             throw std::invalid_argument("invalid fixture purchase reservation");
@@ -41,7 +53,11 @@ namespace AltSessionHarness
             before.rewardedMarkers,before.purchasedMarkers,before.travelOperation,raw,epoch));
         tx->Append(StringFormat("INSERT INTO ip_alt_active_operation(buyer_guid,operation_id) VALUES ({},{})",
             q.buyerGuid,q.operationId));
-        H::AssertInTransaction(tx,q.operationId,5,H::ReservationPredicate(q,before,epoch));
+        tx->Append(StringFormat("INSERT INTO harness_alt_reserved_fence(operation_id,buyer_guid,"
+            "account_id,lease_epoch,reserved_revision,claim_token) VALUES ({},{},{},{},{},UNHEX('{}'))",
+            q.operationId,o.guid,o.account,q.sessionEpoch,revision+1,o.token));
+        H::AssertInTransaction(tx,q.operationId,5,H::ReservationPredicate(q,before,epoch)+
+            " AND "+ExactReservationFence(o,revision+1,q));
         return tx;
     }
 }
