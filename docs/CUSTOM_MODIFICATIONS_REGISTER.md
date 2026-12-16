@@ -1323,3 +1323,15 @@ Focused native tests require every completeness family independently, exercise t
 | Known risks / decisions | Fixed roster at first successful douse, observing connected real group members at entry/boss completion/use; unknown offline participants and later entrants not fully resolved. Shared Aqual/Eternal pool and ascending GUID ordering are draft choices; no new late-join allocation. Legacy progressed saves retain old behavior. Existing async instance save does not establish crash durability. Native DBC/effect and active IP instance binding must be verified. |
 | Tests | Prior reported 22,580 standalone policy checks; 12 source anchor checks on initial native draft. Native compile, actual spell use, bot detection, restart, lockout reset, config toggle and Majordomo gameplay pending. |
 | Rollback | Default OFF; enable on a fresh lockout only after acceptance. Disable during stopped-server config update. No physical charge changes, new tables or production SQL applied. If reverting code, preserve instance backups and remove only the new spell binding; do not remove other bindings. |
+
+## Character Services alt progression — receipt reconciliation (2026-12-16)
+
+| Field | Record |
+|---|---|
+| Intended behaviour | Preserve existing per-character expansion receipt and safely audit before new alt progression services. |
+| Owning component | IP; pure `IndividualProgressionPaidPurchaseState.h`, `tools/ip_paid_receipt_*`, receipt test sources. |
+| Source / status | Exact historical IP #184 head 51f3deaf992586a6b92d481abcf37421d9e84cb3, copied to isolated branch from current master b7d1eaf2260b05266b29f7c30e2c5f87e87821d0. No runtime call sites; no deployed changes. |
+| Dependencies | Existing eight-slot receipt policy unchanged; actual Core settings/persistence ordering, installed configuration and DB audit must be verified. |
+| Risks | Multiple-worker save ordering, stale login, ambiguous commit, commissioning and legacy dispositions remain unresolved. See [reconciliation report](ALT_PROGRESSION_PAID_RECEIPT_RECONCILIATION_2026-12-16.md). No DBC changes. |
+| Tests | Imported test sources only; not compiled/run on current branch. No native compilation authorized. |
+| Rollback | Before merge, abandon isolated branch; no SQL updates or migrations applied; preserve #184 and all existing data. |
