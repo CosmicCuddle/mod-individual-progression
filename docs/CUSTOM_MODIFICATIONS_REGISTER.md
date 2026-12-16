@@ -1387,3 +1387,13 @@ Focused native tests require every completeness family independently, exercise t
 | Dependencies | Fresh disposable MySQL8 with enforced CHECK, source-matched Core DB libraries, proposed six-table schema and seeded fixtures. Historical prototype not a production writer fence. |
 | Status | Source-only, no compile/DB execution; 8/8 historical blobs identical. Four new integration cases written, not passed. See [checkpoint](ALT_PROGRESSION_TRANSACTION_HARNESS_2026-12-16.md). |
 | Risks / rollback | No live writer/admission/memory coverage, no actual resolution/slot release. Never run on owner DB or backup. No auto-updater SQL; abandon isolated branch if rejected. |
+
+## Character Services alt progression — durable lease fixture (2026-12-16)
+
+| Field | Record |
+|---|---|
+| Intended behaviour | Durable unique session epoch, exact owner claim/retirement, immutable purchase reservation tied to lease; no repeat or reconnect while unresolved. |
+| Owning component | IP tests/db_harness/alt_session_lease_*.sql/.h/.cpp and alt_session_purchase_reservation.h. |
+| Dependencies | Disposable MySQL8 enforced CHECK, real Core DB API, existing fixture schemas, verified eligibility, future writer/admission fence. |
+| Status / risks | Unexecuted test source, no production callers; active-slot recovery and exact effect/lease binding outstanding. Core retry/BEGIN/COMMIT check review documented. |
+| Rollback | No live state; abandon isolated fixture. Never apply to owner DB. See [checkpoint](ALT_PROGRESSION_DURABLE_LEASE_FIXTURE_2026-12-16.md). |
