@@ -22,7 +22,6 @@
 #include "IndividualProgressionExclusiveExpansionSql.h"
 #include "ObjectAccessor.h"
 #include "WorldSessionMgr.h"
-#include "TC9Sidecar.h"
 #include "ScriptDefines/WorldScript.h"
 #endif
 #include "World.h"
@@ -1134,7 +1133,7 @@ public:
         // Default OFF; do not silently commission a production schema.
         // Shared/cluster writers cannot be proven absent here.
         if (!sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalLoginSnapshot",false) ||
-            sToCloud9Sidecar->ClusterModeEnabled() ||
+            sConfigMgr->GetOption<bool>("Cluster.Enabled",false) ||
             sWorldSessionMgr->GetActiveAndQueuedSessionCount()!=0 || sWorldSessionMgr->GetPlayerCount()!=0)
             return;
 
