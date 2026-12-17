@@ -27,7 +27,7 @@ namespace Acore::CharacterWriteOrdering
     class ManagedCharacterCoordinator;
     struct DurableCharacterFence;
 }
-#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 4 && __has_include("ManagedCharacterCoordinator.h")
+#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 4 && __has_include("ManagedCharacterCoordinator.h") && defined(COSMIC_MANAGED_SESSION_ATTACHMENT_API_VERSION) && COSMIC_MANAGED_SESSION_ATTACHMENT_API_VERSION >= 1
 #define COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION 1
 #endif
 

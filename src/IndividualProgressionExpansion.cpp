@@ -548,6 +548,7 @@ std::optional<P::PreparedExpansion> IndividualProgression::BeginManagedExpansion
     bool exclusiveWritersAndMoneyHooksVerified)
 {
     if (!exclusiveWritersAndMoneyHooksVerified || !IsExactManagedExpansionOwner(player,fence) ||
+        !player->GetSession()->MatchesManagedCharacterAttachment(coordinator,fence,player) ||
         !coordinator.MatchesAttachedFence(fence)) return std::nullopt;
     auto plan=PrepareExpansionPurchase(player,shown,fresh,fencedBefore,purchaseEpoch);
     if (!plan) return std::nullopt;
@@ -569,7 +570,8 @@ bool IndividualProgression::DecideManagedExpansionPurchase(Player* player,
     W::ManagedCharacterCoordinator& coordinator,W::DurableCharacterFence const& fence,
     P::PreparedExpansion const& plan,P::Quote const& fresh,bool exclusiveWritersAndMoneyHooksVerified)
 {
-    if (!exclusiveWritersAndMoneyHooksVerified || !IsExactManagedExpansionOwner(player,fence))
+    if (!exclusiveWritersAndMoneyHooksVerified || !IsExactManagedExpansionOwner(player,fence) ||
+        !player->GetSession()->MatchesManagedCharacterAttachment(coordinator,fence,player))
         return false; // leave the reservation held for recovery
     auto sql=ExactManagedPlan(fence,plan);
     if (!sql || !coordinator.MatchesPurchasePlan(M::CoordinatorSql(*sql))) return false;
@@ -586,7 +588,8 @@ bool IndividualProgression::ReconcileManagedExpansionPurchase(Player* player,
     W::ManagedCharacterCoordinator& coordinator,W::DurableCharacterFence const& fence,
     P::PreparedExpansion const& plan,bool exclusiveWritersAndMoneyHooksVerified)
 {
-    if (!exclusiveWritersAndMoneyHooksVerified || !IsExactManagedExpansionOwner(player,fence))
+    if (!exclusiveWritersAndMoneyHooksVerified || !IsExactManagedExpansionOwner(player,fence) ||
+        !player->GetSession()->MatchesManagedCharacterAttachment(coordinator,fence,player))
         return false;
     auto sql=ExactManagedPlan(fence,plan);
     if (!sql || !coordinator.MatchesPurchasePlan(M::CoordinatorSql(*sql))) return false;
