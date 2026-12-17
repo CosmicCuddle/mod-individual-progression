@@ -523,7 +523,23 @@ PurchaseResult IndividualProgression::CanPurchaseExpansion(Player* player, uint8
             entryAvailable = false;
     }
 
-    return CheckPurchase(facts, eraValue, player->HasEnoughMoney(costCopper), entryAvailable);
+    auto const result=CheckPurchase(facts, eraValue, player->HasEnoughMoney(costCopper), entryAvailable);
+#ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
+    // New Alt Progression mode requires provenance, not a raw marker.
+    // E1 is an exception for the buyer's own settled purchased stage 7,
+    // never an earned reference ceiling. Natural/legacy authorization
+    // remains unavailable until its independent evidence path is approved.
+    if (result==PurchaseResult::Success &&
+        sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
+    {
+        if (!player->HasPaidExpansionSnapshotLoad() || !player->GetSession() ||
+            static_cast<Era>(eraValue)!=Era::Tbc ||
+            !IndividualProgressionExclusiveExpansion::HasSettledPurchasedVanillaFinal(
+                player->GetGUID().GetCounter(),player->GetSession()->GetAccountId()))
+            return PurchaseResult::EntryUnavailable;
+    }
+#endif
+    return result;
 }
 
 std::optional<IndividualProgressionAltPurchase::PreparedExpansion> IndividualProgression::PrepareExpansionPurchase(
