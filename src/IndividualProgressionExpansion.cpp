@@ -12,6 +12,7 @@
  */
 
 #include "IndividualProgression.h"
+#include "IndividualProgressionAltObservation.h"
 #if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 2
 #include "CharacterSessionLeases.h"
 #endif
@@ -217,6 +218,65 @@ uint8 IndividualProgression::GetAccountEffectiveProgression(uint32 accountId)
         } while (result->NextRow());
     }
     return best;
+}
+
+std::optional<std::vector<IndividualProgression::AltObservationReport>>
+IndividualProgression::ReadAltObservationReports(Player* buyer)
+{
+#if defined(COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION) && COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION >= 1
+    namespace O=IndividualProgressionAltObservation;
+    if (!buyer || !buyer->GetSession() || !buyer->HasPaidExpansionSnapshotLoad() ||
+        buyer->GetSession()->IsHeadless() || buyer->GetSession()->GetSecurity()!=SEC_PLAYER ||
+        buyer->IsGameMaster() || isGMAccount(buyer) || !isNormalAccount(buyer) ||
+        !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false)) return std::nullopt;
+    auto const account=buyer->GetSession()->GetAccountId();
+    auto const own=buyer->GetGUID().GetCounter();
+    // Include buyer's own row to distinguish no alternatives from failed
+    // lookup. Read exact persisted bytes and latest journal payload for each
+    // source; do not select or certify a reference from this report.
+    auto rows=CharacterDatabase.Query(
+        "SELECT c.guid,c.name,b.source,b.data,q.source,q.data,"
+        " (SELECT HEX(j.boss_observation) FROM cosmic_character_full_save j WHERE j.guid=c.guid AND j.account_id=c.account"
+        " AND j.ok=1 AND j.boss_observation IS NOT NULL ORDER BY j.epoch DESC,j.prior_revision DESC LIMIT 1),"
+        " (SELECT HEX(j.quest_observation) FROM cosmic_character_full_save j WHERE j.guid=c.guid AND j.account_id=c.account"
+        " AND j.ok=1 AND j.quest_observation IS NOT NULL ORDER BY j.epoch DESC,j.prior_revision DESC LIMIT 1),"
+        " HEX(b.data),HEX(q.data),"
+        " (SELECT BIT_OR(CAST(1 AS UNSIGNED) << (r.quest-66001)) FROM character_queststatus_rewarded r"
+        " WHERE r.guid=c.guid AND r.quest BETWEEN 66001 AND 66018),"
+        " (SELECT BIT_OR(CASE r.quest WHEN 8743 THEN 1 WHEN 108743 THEN 2 WHEN 108744 THEN 4 WHEN 10259 THEN 8 END)"
+        " FROM character_queststatus_rewarded r WHERE r.guid=c.guid AND r.quest IN (8743,108743,108744,10259))"
+        " FROM characters c LEFT JOIN character_settings b ON b.guid=c.guid AND b.source='ip_alt_observed_boss'"
+        " LEFT JOIN character_settings q ON q.guid=c.guid AND q.source='ip_alt_observed_quest'"
+        " WHERE c.account={} AND c.deleteDate IS NULL ORDER BY c.guid",account);
+    if (!rows) return std::nullopt;
+    std::vector<AltObservationReport> result;
+    bool buyerFound=false;
+    do
+    {
+        auto* f=rows->Fetch();
+        auto guid=f[0].Get<uint32>();
+        if (guid==own) { buyerFound=true; continue; }
+        auto boss=f[3].IsNull()?std::string():f[3].Get<std::string>();
+        auto quest=f[5].IsNull()?std::string():f[5].Get<std::string>();
+        auto exact=[&](unsigned journal,unsigned raw)
+        {
+            return !f[journal].IsNull() && !f[raw].IsNull() &&
+                f[journal].Get<std::string>()==f[raw].Get<std::string>();
+        };
+        auto stage=O::Ceiling({!f[2].IsNull(),exact(6,8),boss},
+            {!f[4].IsNull(),exact(7,9),quest},account,f[10].Get<uint32>(),f[11].Get<uint32>());
+        if (stage && *stage)
+            result.push_back({guid,f[1].Get<std::string>(),*stage});
+    } while (rows->NextRow());
+    if (!buyerFound) return std::nullopt;
+    std::sort(result.begin(),result.end(),[](auto const& a,auto const& b)
+    {
+        return a.observedStage!=b.observedStage?a.observedStage>b.observedStage:a.guid<b.guid;
+    });
+    return result;
+#else
+    return std::nullopt;
+#endif
 }
 
 void IndividualProgression::SetPaidExpansionFlag(Player* player, uint32 index, uint32 value)

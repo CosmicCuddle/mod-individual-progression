@@ -649,6 +649,15 @@ public:
     // Account maximum for unlock checks: identical to GetAccountProgression
     // when the feature is OFF; an unpaid stage 13 counts as 12 when ON.
     static uint8 GetAccountEffectiveProgression(uint32 accountId);
+#define COSMIC_IP_ALT_OBSERVATION_REPORT_API_VERSION 1
+    struct AltObservationReport
+    {
+        uint32 guid;
+        std::string name;
+        uint8 observedStage;
+    };
+    // Read-only diagnostics. NEVER use these reports as verifiedCeiling.
+    std::optional<std::vector<AltObservationReport>> ReadAltObservationReports(Player* buyer);
     void LoadPaidExpansionEntitlement(Player* player);
     void EvaluatePaidExpansionGrandfather(Player* player);
     void SendPaidExpansionReminder(Player* player);

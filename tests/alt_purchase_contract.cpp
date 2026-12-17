@@ -37,4 +37,27 @@ static_assert(!ValidPriceAndShape({101,1,42,9,Service::Tbc,7,7,0,2,3,4,5,2500000
 static_assert(ValidPriceAndShape({102,1,42,9,Service::Wrath,13,13,0,0,0,4,5,75000000}));
 static_assert(!ValidPriceAndShape({102,1,42,9,Service::Wrath,13,14,0,0,0,4,5,75000000}));
 static_assert(ValidPriceAndShape({103,1,42,9,Service::Travel,7,7,0,2,3,4,5,500000}));
-int main() {}
+#include "../src/IndividualProgressionAltObservation.h"
+#include <cassert>
+int main()
+{
+    namespace O=IndividualProgressionAltObservation;
+    auto row=[](unsigned account,unsigned stage,unsigned id)
+    {
+        std::string s="1 "+std::to_string(account)+" ";
+        for (unsigned i=1;i<=18;++i) s+=std::to_string(i==stage?id:0)+" ";
+        return s;
+    };
+    auto boss=row(42,7,351019);
+    auto quest=row(42,4,8743);
+    assert(O::Ceiling({true,true,boss},{true,true,quest},42,72,1)==7);
+    assert(!O::Ceiling({true,false,boss},{},42,64,0));
+    assert(!O::Ceiling({true,true,boss},{},99,64,0));
+    assert(!O::Ceiling({true,true,boss},{},42,0,0));
+    assert(!O::Ceiling({},{true,true,quest},42,8,0));
+    assert(!O::Ceiling({true,true,row(42,7,15990)},{},42,64,0));
+    assert(!O::Ceiling({true,true,row(42,11,23863)},{},42,1024,0));
+    assert(!O::Ceiling({true,true,boss+"0 "},{},42,64,0));
+    assert(!O::Ceiling({false,true,{}},{},42,64,0));
+    assert(O::Ceiling({},{},42,262143,15)==0);
+}
