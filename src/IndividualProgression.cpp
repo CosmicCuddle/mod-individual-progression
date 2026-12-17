@@ -3,6 +3,7 @@
 */
 
 #include "IndividualProgression.h"
+#include "IndividualProgressionCapitalReputation.h"
 #include "IndividualProgressionGroupPolicy.h"
 #include "IndividualProgressionF14LoginPolicy.h"
 #include "IndividualProgressionF14StageFloorPolicy.h"
@@ -1756,6 +1757,14 @@ private:
         sIndividualProgression->excludedAccountsRegex = sConfigMgr->GetOption<std::string>("IndividualProgression.ExcludedAccountsRegex", "");
         sIndividualProgression->botAccountsRegex = sConfigMgr->GetOption<std::string>("IndividualProgression.BotAccountsRegex", "^RNDBOT.*");
         sIndividualProgression->LoadAccountRegexes();
+        // Temporary capital-only trial settings; spillover is independent.
+        bool const repBalance = sConfigMgr->GetOption<bool>("IndividualProgression.Reputation.Balance.Enabled", true);
+        float const repCityQuestRate = sConfigMgr->GetOption<float>("IndividualProgression.Reputation.CityQuestRate", 0.75f);
+        if (!IndividualProgressionCapitalReputation::ConfigureTrial(repBalance, repCityQuestRate))
+            LOG_WARN("module", "IndividualProgression.Reputation.CityQuestRate outside [0,1] or non-finite; using 0.75");
+#if !defined(COSMIC_REP_CAPITAL_HOOK_VERSION) || COSMIC_REP_CAPITAL_HOOK_VERSION < 1
+        LOG_WARN("module", "REP capital trial unavailable: matching Core hook not installed");
+#endif
         sIndividualProgression->EnableSetRepCommand = sConfigMgr->GetOption<bool>("IndividualProgression.EnableSetRepCommand", false);
         sIndividualProgression->EnableAllSpellRanks = sConfigMgr->GetOption<bool>("IndividualProgression.EnableAllSpellRanks", false);
         sIndividualProgression->LimitedSetRepCommand = sConfigMgr->GetOption<bool>("IndividualProgression.LimitedSetRepCommand", true);
