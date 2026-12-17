@@ -112,15 +112,30 @@ namespace IndividualProgressionExclusiveExpansion
             p.quote.sessionEpoch,p.quote.operationId);
     }
 
+    inline std::string ExactJournal(Plan const& p)
+    {
+        auto const& q=p.quote;
+        auto const& b=p.before;
+        return StringFormat("EXISTS (SELECT 1 FROM ip_alt_operation WHERE operation_id={} AND buyer_guid={} AND buyer_account={}"
+            " AND session_epoch={} AND service={} AND start_stage={} AND target_stage={} AND ceiling_stage={}"
+            " AND reference_guid={} AND reference_revision={} AND state_revision={} AND policy_revision={}"
+            " AND charge_copper={} AND before_money={} AND before_rewarded_mask={} AND before_purchased_mask={}"
+            " AND before_travel_operation={} AND HEX(before_expansion_raw)='{}' AND purchase_epoch={})",
+            q.operationId,q.buyerGuid,q.account,q.sessionEpoch,static_cast<unsigned>(q.service),
+            static_cast<unsigned>(q.start),static_cast<unsigned>(q.target),static_cast<unsigned>(q.ceiling),
+            q.referenceGuid,q.referenceVersion,q.stateVersion,q.policyVersion,q.copper,b.money,b.rewardedMarkers,
+            b.purchasedMarkers,b.travelOperation,D::Hex(b.expansionRaw),p.purchaseEpoch);
+    }
+
     inline std::string Settled(Plan const& p)
     {
         Require(p);
         auto const& q=p.quote;
-        return OwnerWithoutManagedLease(p)+" AND "+ExactSnapshot(p.after)+
+        return OwnerWithoutManagedLease(p)+" AND "+ExactSnapshot(p.after)+" AND "+ExactJournal(p)+
             StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation WHERE buyer_guid={})"
                 " AND EXISTS (SELECT 1 FROM ip_alt_resolution WHERE operation_id={} AND buyer_guid={} AND outcome=1"
                 " AND write_sequence={} AND write_fence={} AND write_token={})"
-                " AND EXISTS (SELECT 1 FROM ip_alt_managed_assertion WHERE operation_id={} AND phase=62 AND ok=1)",
+                " AND (SELECT COUNT(*) FROM ip_alt_managed_assertion WHERE operation_id={} AND phase IN (60,61,62,63,64,65) AND ok=1)=6",
                 q.buyerGuid,q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p),q.operationId);
     }
 
