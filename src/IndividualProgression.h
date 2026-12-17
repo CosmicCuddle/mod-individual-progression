@@ -644,6 +644,12 @@ public:
         Acore::CharacterWriteOrdering::DurableCharacterFence const& fence,
         IndividualProgressionAltPurchase::PreparedExpansion const& plan,
         bool exclusiveWritersAndMoneyHooksVerified);
+    // Final owner-context delivery, only after exact durable settlement.
+    bool DeliverManagedExpansionPurchase(Player* player,
+        Acore::CharacterWriteOrdering::ManagedCharacterCoordinator& coordinator,
+        Acore::CharacterWriteOrdering::DurableCharacterFence const& originalFence,
+        IndividualProgressionAltPurchase::PreparedExpansion const& plan,
+        bool ownerStateAndIndependentWritersRecovered);
 #endif
     uint8 GetMaxServiceGrantableStage(Player* player);
     // Account maximum for unlock checks: identical to GetAccountProgression

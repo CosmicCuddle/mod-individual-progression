@@ -758,6 +758,46 @@ bool IndividualProgression::ReconcileManagedExpansionPurchase(Player* player,
             return result==(commit?ExpansionReconcileResult::Applied:ExpansionReconcileResult::NoEffect);
         });
 }
+bool IndividualProgression::DeliverManagedExpansionPurchase(Player* player,
+    W::ManagedCharacterCoordinator& coordinator,W::DurableCharacterFence const& originalFence,
+    P::PreparedExpansion const& plan,bool ownerStateAndIndependentWritersRecovered)
+{
+    if (!ownerStateAndIndependentWritersRecovered || !IsExactManagedExpansionOwner(player,originalFence) ||
+        originalFence.revision>std::numeric_limits<uint64>::max()-3) return false;
+    auto sql=ExactManagedPlan(originalFence,plan);
+    if (!sql || !coordinator.MatchesPurchasePlan(M::CoordinatorSql(*sql))) return false;
+    // Settlement advances the owner fence (+3 committed, +2 rejected).
+    // Require the exact same live session at that advanced fence, not
+    // the original reservation revision or merely a matching GUID.
+    auto finalFence=originalFence;
+    finalFence.revision+=3;
+    bool committed=player->GetSession()->MatchesManagedCharacterAttachment(coordinator,finalFence,player);
+    if (!committed)
+    {
+        --finalFence.revision;
+        if (!player->GetSession()->MatchesManagedCharacterAttachment(coordinator,finalFence,player))
+            return false;
+    }
+    auto live=CaptureExpansionPurchasePreimage(player);
+    auto expected=committed?P::Outcome::VerifiedCommit:P::Outcome::VerifiedNoEffect;
+    if (!live || !P::MatchesExpansionDelivery(plan,expected,*live)) return false;
+    // TakePurchaseResult is one-shot and only succeeds in PurchaseSettled.
+    // No message, visibility change or additional debit before this proof.
+    auto result=coordinator.TakePurchaseResult(originalFence.key,plan.quote.operationId);
+    if (!result || *result!=(committed?W::MutationOutcome::VerifiedCommit:W::MutationOutcome::VerifiedNoEffect))
+        return false;
+    if (!committed)
+    {
+        ChatHandler(player->GetSession()).PSendSysMessage("Expansion purchase was not completed. No gold was charged.");
+        return true;
+    }
+    player->UpdateObjectVisibility();
+    if (plan.quote.service==P::Service::Tbc)
+        ChatHandler(player->GetSession()).PSendSysMessage("The Burning Crusade access purchased. Complete Into the Breach (10259) to enter the next progression stage.");
+    else
+        ChatHandler(player->GetSession()).PSendSysMessage("Wrath of the Lich King access purchased. Your next raid tier must still be earned normally.");
+    return true;
+}
 #endif
 
 PurchaseResult IndividualProgression::PurchaseExpansion(Player* player, uint8 eraValue, uint32 costCopper)

@@ -38,10 +38,29 @@ static_assert(ValidPriceAndShape({102,1,42,9,Service::Wrath,13,13,0,0,0,4,5,7500
 static_assert(!ValidPriceAndShape({102,1,42,9,Service::Wrath,13,14,0,0,0,4,5,75000000}));
 static_assert(ValidPriceAndShape({103,1,42,9,Service::Travel,7,7,0,2,3,4,5,500000}));
 #include "../src/IndividualProgressionAltObservation.h"
+#include "../src/IndividualProgressionExpansionPurchasePreparation.h"
 #include <cassert>
 int main()
 {
     namespace O=IndividualProgressionAltObservation;
+    // Final result delivery checks the exact already reconciled Player.
+    Quote expansion{101,1,42,9,Service::Tbc,7,7,0,0,0,4,5,25000000};
+    Snapshot before{1,42,30000000,StageBit(7),0,0,true,"0 0 0 0 0 0 0 0 "};
+    auto after=ExpectedAfter(expansion,before,123);
+    assert(after);
+    PreparedExpansion plan{expansion,before,*after,123};
+    LiveExpansionPreimage live{1,42,after->money,after->rewardedMarkers,after->expansionRaw};
+    assert(MatchesExpansionDelivery(plan,Outcome::VerifiedCommit,live));
+    assert(!MatchesExpansionDelivery(plan,Outcome::VerifiedNoEffect,live));
+    assert(!MatchesExpansionDelivery(plan,Outcome::Unknown,live));
+    ++live.money;
+    assert(!MatchesExpansionDelivery(plan,Outcome::VerifiedCommit,live));
+    --live.money;
+    live.rewardedMarkers|=StageBit(8);
+    assert(!MatchesExpansionDelivery(plan,Outcome::VerifiedCommit,live));
+    live={1,42,before.money,before.rewardedMarkers,before.expansionRaw};
+    assert(MatchesExpansionDelivery(plan,Outcome::VerifiedNoEffect,live));
+    assert(!MatchesExpansionDelivery(plan,Outcome::VerifiedCommit,live));
     auto row=[](unsigned account,unsigned stage,unsigned id)
     {
         std::string s="1 "+std::to_string(account)+" ";

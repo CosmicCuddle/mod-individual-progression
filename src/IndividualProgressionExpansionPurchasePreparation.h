@@ -67,6 +67,22 @@ namespace IndividualProgressionAltPurchase
         return PreparedExpansion{fresh,durable,std::move(*after),purchaseEpoch};
     }
 
+    // Final delivery must observe the already reconciled live state. Never
+    // repair a mismatch, repeat the debit or award another stage here.
+    inline bool MatchesExpansionDelivery(PreparedExpansion const& plan,
+        Outcome outcome, LiveExpansionPreimage const& live)
+    {
+        auto expected=ExpectedAfter(plan.quote,plan.before,plan.purchaseEpoch);
+        if (!expected || !SameSnapshot(*expected,plan.after) ||
+            (plan.quote.service!=Service::Tbc && plan.quote.service!=Service::Wrath) ||
+            (outcome!=Outcome::VerifiedCommit && outcome!=Outcome::VerifiedNoEffect))
+            return false;
+        auto const& image=outcome==Outcome::VerifiedCommit?plan.after:plan.before;
+        return image.expansionRowPresent && live.guid==image.guid && live.account==image.account &&
+            live.money==image.money && live.rewardedMarkers==image.rewardedMarkers &&
+            live.canonicalReceipt==image.expansionRaw;
+    }
+
     // Evidence must come from the matched durable adapter, not a gossip
     // request, successful callback, timeout, or caller-invented revision.
     struct ExpansionSettlement
