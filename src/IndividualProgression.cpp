@@ -1356,7 +1356,9 @@ namespace
 #if defined(COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION) && COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION >= 1
         if (!player || !killed || !player->IsInWorld() ||
             !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable", false) ||
-            !sIndividualProgression->isNormalAccount(player) ||
+            !player->GetSession() || player->GetSession()->IsHeadless() ||
+            player->GetSession()->GetSecurity()!=SEC_PLAYER || player->IsGameMaster() ||
+            sIndividualProgression->isGMAccount(player) || !sIndividualProgression->isNormalAccount(player) ||
             player->GetMap()!=killed->GetMap() ||
             stage<PROGRESSION_MOLTEN_CORE || stage>PROGRESSION_WOTLK_TIER_5 ||
             !sIndividualProgression->IsAutomaticGrantAllowed(player,static_cast<uint8>(stage)))
