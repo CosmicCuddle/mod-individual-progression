@@ -234,6 +234,36 @@ namespace IndividualProgressionExclusiveExpansion
         return ReadPendingCommitted(guid,account,true);
     }
 
+    // Historical settled ownership, not a current purchase postimage.
+    // Spending gold, changing the reference or advancing later must not
+    // revoke a settled travel entitlement. The immutable receipt and exact
+    // settlement token, not the current reference, remain authoritative.
+    inline uint64 ReadSettledTravelOperation(uint32 guid,uint32 account)
+    {
+        if (!guid || !account) return 0;
+        auto row=CharacterDatabase.Query(
+            "SELECT t.operation_id FROM ip_alt_travel t"
+            " JOIN characters c ON c.guid=t.buyer_guid"
+            " JOIN ip_alt_operation o ON o.operation_id=t.operation_id AND o.buyer_guid=t.buyer_guid AND o.buyer_account=c.account"
+            " JOIN ip_alt_resolution r ON r.operation_id=o.operation_id AND r.buyer_guid=o.buyer_guid AND r.outcome=1"
+            " WHERE c.guid={} AND c.account={} AND c.deleteDate IS NULL AND t.version=1"
+            " AND o.service=0 AND o.charge_copper=500000 AND o.start_stage=o.target_stage AND o.before_travel_operation=0"
+            " AND o.ceiling_stage BETWEEN 6 AND 18 AND o.reference_guid<>0 AND o.reference_guid<>o.buyer_guid"
+            " AND o.reference_revision>0 AND o.state_revision>0 AND o.policy_revision>0 AND o.purchase_epoch>0"
+            " AND r.write_sequence=o.state_revision AND r.write_fence=o.session_epoch"
+            " AND r.write_token=UNHEX(CONCAT(LPAD(HEX(o.session_epoch),16,'0'),LPAD(HEX(o.operation_id),16,'0')))"
+            " AND (SELECT COUNT(*) FROM ip_alt_managed_assertion a WHERE a.operation_id=o.operation_id"
+            " AND a.phase IN (60,61,62,63,64,65) AND a.ok=1)=6"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.operation_id=o.operation_id)"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_reserved_fence f WHERE f.operation_id=o.operation_id)"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect e WHERE e.operation_id=o.operation_id)"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel x WHERE x.operation_id=o.operation_id)"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone m WHERE m.operation_id=o.operation_id)",
+            guid,account);
+        return row && row->GetRowCount()==1 && !row->Fetch()[0].IsNull()
+            ? row->Fetch()[0].Get<uint64>() : 0;
+    }
+
     // Only Busy or PreconditionRejected is a pre-submission refusal.
     // Uncertain retains the caller's quarantine; no retry/refund/fallback.
     inline Result Submit(Plan const& p)
