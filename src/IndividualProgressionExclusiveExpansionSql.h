@@ -190,19 +190,25 @@ namespace IndividualProgressionExclusiveExpansion
                 q.buyerGuid,q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p),q.operationId);
     }
 
-    inline CharacterDatabaseTransaction Settlement(Plan const& p,bool ownerReconciled)
+    inline std::string OfflineOwner(Plan const& p)
+    {
+        return StringFormat(" AND EXISTS (SELECT 1 FROM characters WHERE guid={} AND account={} AND online=0 AND deleteDate IS NULL)",
+            p.quote.buyerGuid,p.quote.account);
+    }
+
+    inline CharacterDatabaseTransaction Settlement(Plan const& p,bool ownerReconciled,bool offlineOnly=false)
     {
         Require(p);
         if (!ownerReconciled) throw std::invalid_argument("owner reconciliation required");
         auto const& q=p.quote;
         auto tx=CharacterDatabase.BeginTransaction();
-        D::AssertInTransaction(tx,q.operationId,65,Effect(p,false));
+        D::AssertInTransaction(tx,q.operationId,65,Effect(p,false)+(offlineOnly?OfflineOwner(p):""));
         tx->Append(StringFormat("INSERT INTO ip_alt_resolution(operation_id,buyer_guid,outcome,write_sequence,write_fence,write_token)"
             " VALUES ({},{},1,{},{},{})",q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p)));
         tx->Append(StringFormat("DELETE FROM ip_alt_active_operation WHERE buyer_guid={} AND operation_id={}",
             q.buyerGuid,q.operationId));
         D::AssertInTransaction(tx,q.operationId,62,"ROW_COUNT()=1 AND "+
-            ExactSnapshot(p.after));
+            ExactSnapshot(p.after)+(offlineOnly?OfflineOwner(p):""));
         return tx;
     }
 
@@ -309,5 +315,16 @@ namespace IndividualProgressionExclusiveExpansion
     inline Result Finish(Plan const& p,bool ownerReconciled)
     {
         return CharacterDatabase.TryExclusiveIdleTransactionOnce(Effect(p),Settlement(p,ownerReconciled),Settled(p));
+    }
+
+    // Startup only: the caller must establish that no Player or session
+    // owns this character, before network admission and map updates start.
+    // Repeat the offline database predicate INSIDE settlement as well.
+    // This is not permission to settle a live or detached in-memory owner.
+    inline Result FinishOfflineRecovery(Plan const& p,bool noLiveOwner)
+    {
+        if (!noLiveOwner) return Result::PreconditionRejected;
+        return CharacterDatabase.TryExclusiveIdleTransactionOnce(
+            Effect(p)+OfflineOwner(p),Settlement(p,true,true),Settled(p)+OfflineOwner(p));
     }
 }
