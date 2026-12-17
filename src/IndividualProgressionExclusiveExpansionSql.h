@@ -1,4 +1,4 @@
-// CosmicCuddle — purchase-scoped expansion/travel transaction, development only.
+// CosmicCuddle — purchase-scoped expansion/travel/Vanilla transaction, development only.
 // Reuses the existing operation, active slot, assertion and resolution tables.
 // Not a second entitlement store. No ordinary save/admission conversion.
 // Requires the actual exclusive pool boundary and world-owner quiescence.
@@ -15,13 +15,19 @@ namespace IndividualProgressionExclusiveExpansion
     using Plan=P::PreparedExpansion;
     using Result=decltype(CharacterDatabase)::ExclusiveIdleResult;
 
+    inline bool Vanilla(P::Service service)
+    {
+        return service==P::Service::NextTier || service==P::Service::Complete;
+    }
+
     inline bool Valid(Plan const& p)
     {
         auto after=P::ExpectedAfter(p.quote,p.before,p.purchaseEpoch);
         bool const travel=p.quote.service==P::Service::Travel;
         bool const expansion=p.quote.service==P::Service::Tbc || p.quote.service==P::Service::Wrath;
         return ((expansion && p.quote.ceiling==0) ||
-                (travel && p.quote.ceiling>=6 && p.quote.ceiling<=18)) &&
+                (travel && p.quote.ceiling>=6 && p.quote.ceiling<=18) ||
+                (Vanilla(p.quote.service) && p.quote.target<=7)) &&
             p.purchaseEpoch && after && P::SameSnapshot(*after,p.after) &&
             p.before.expansionRowPresent &&
             bool(IndividualProgressionReceiptPolicy::DecodeRaw(p.before.expansionRaw,true)) &&
@@ -30,7 +36,7 @@ namespace IndividualProgressionExclusiveExpansion
 
     inline void Require(Plan const& p)
     {
-        if (!Valid(p)) throw std::invalid_argument("invalid exclusive expansion or travel plan");
+        if (!Valid(p)) throw std::invalid_argument("invalid exclusive purchase plan");
     }
 
     // No mixing with a durable managed owner or any unresolved purchase.
@@ -55,7 +61,7 @@ namespace IndividualProgressionExclusiveExpansion
     // quoting or submitting. Raw stage markers alone cannot authorize sale.
     inline std::string ReferenceAtConfirmation(Plan const& p)
     {
-        if (p.quote.service!=P::Service::Travel) return "";
+        if (p.quote.service!=P::Service::Travel && !Vanilla(p.quote.service)) return "";
         auto const& q=p.quote;
         return StringFormat(
             " AND EXISTS (SELECT 1 FROM characters WHERE guid={} AND account={} AND deleteDate IS NULL)"
@@ -63,6 +69,16 @@ namespace IndividualProgressionExclusiveExpansion
             " AND EXISTS (SELECT 1 FROM ip_alt_reference WHERE buyer_guid={} AND revision={}"
             " AND ((mode=0 AND reference_guid IS NULL) OR (mode=1 AND reference_guid={})))",
             q.referenceGuid,q.account,q.referenceGuid,q.buyerGuid,q.referenceVersion,q.referenceGuid);
+    }
+
+    // Hidden marker quests only. Never convert a quest in progress into
+    // a purchased reward or alter ordinary attunement quest history.
+    inline std::string NewMarkersClear(Plan const& p)
+    {
+        if (!Vanilla(p.quote.service)) return "";
+        return StringFormat(
+            " AND NOT EXISTS (SELECT 1 FROM character_queststatus WHERE guid={} AND quest BETWEEN {} AND {})",
+            p.quote.buyerGuid,66001u+p.quote.start,66000u+p.quote.target);
     }
 
     inline std::string Fresh(Plan const& p,bool includeAssertionCheck=true)
@@ -73,7 +89,7 @@ namespace IndividualProgressionExclusiveExpansion
             StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation WHERE buyer_guid={})"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_operation WHERE operation_id={})"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel WHERE operation_id={})",
-            q.buyerGuid,q.operationId,q.operationId)+ReferenceAtConfirmation(p)+
+            q.buyerGuid,q.operationId,q.operationId)+ReferenceAtConfirmation(p)+NewMarkersClear(p)+
             (includeAssertionCheck?StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_assertion WHERE operation_id={})",q.operationId):"");
     }
 
@@ -86,9 +102,8 @@ namespace IndividualProgressionExclusiveExpansion
         return OwnerWithoutManagedLease(p)+" AND "+D::ReservationPredicate(q,p.before,p.purchaseEpoch)+
             " AND "+ExactSnapshot(p.after)+
             StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_reserved_fence WHERE operation_id={})"
-                " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect WHERE operation_id={})"
-                " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone WHERE operation_id={})",
-                q.operationId,q.operationId,q.operationId)+
+                " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect WHERE operation_id={})",
+                q.operationId,q.operationId)+" AND "+D::ExactNewProvenance(q)+NewMarkersClear(p)+
             (includeAssertionCheck?StringFormat(" AND (SELECT COUNT(*) FROM ip_alt_managed_assertion"
                 " WHERE operation_id={} AND phase IN (60,61,63,64) AND ok=1)=4",q.operationId):"");
     }
@@ -118,13 +133,24 @@ namespace IndividualProgressionExclusiveExpansion
         if (q.service==P::Service::Travel)
             tx->Append(StringFormat("INSERT INTO ip_alt_travel(buyer_guid,operation_id,version) VALUES ({},{},1)",
                 q.buyerGuid,q.operationId));
+        else if (Vanilla(q.service))
+        {
+            for (unsigned stage=q.start+1; stage<=q.target; ++stage)
+            {
+                tx->Append(StringFormat("INSERT INTO character_queststatus_rewarded(guid,quest,active) VALUES ({},{},1)",
+                    q.buyerGuid,66000+stage));
+                tx->Append(StringFormat("INSERT INTO ip_alt_purchased_milestone(buyer_guid,stage,operation_id) VALUES ({},{},{})",
+                    q.buyerGuid,stage,q.operationId));
+            }
+        }
         else
             tx->Append(StringFormat("UPDATE character_settings SET data=UNHEX('{}') WHERE guid={}"
                 " AND BINARY source=BINARY 'ip_paid_expansion' AND HEX(data)='{}'",
                 D::Hex(p.after.expansionRaw),q.buyerGuid,D::Hex(p.before.expansionRaw)));
         D::AssertInTransaction(tx,q.operationId,64,"ROW_COUNT()=1");
         D::AssertInTransaction(tx,q.operationId,61,OwnerWithoutManagedLease(p)+" AND "+
-            D::ReservationPredicate(q,p.before,p.purchaseEpoch)+" AND "+ExactSnapshot(p.after));
+            D::ReservationPredicate(q,p.before,p.purchaseEpoch)+" AND "+ExactSnapshot(p.after)+
+            " AND "+D::ExactNewProvenance(q)+NewMarkersClear(p));
         return tx;
     }
 
@@ -156,6 +182,7 @@ namespace IndividualProgressionExclusiveExpansion
         Require(p);
         auto const& q=p.quote;
         return OwnerWithoutManagedLease(p)+" AND "+ExactSnapshot(p.after)+" AND "+ExactJournal(p)+
+            " AND "+D::ExactNewProvenance(q)+NewMarkersClear(p)+
             StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation WHERE buyer_guid={})"
                 " AND EXISTS (SELECT 1 FROM ip_alt_resolution WHERE operation_id={} AND buyer_guid={} AND outcome=1"
                 " AND write_sequence={} AND write_fence={} AND write_token={})"
@@ -180,12 +207,14 @@ namespace IndividualProgressionExclusiveExpansion
     }
 
     // Recovery read: reconstruct the immutable plan of a retained exclusive
-    // expansion or travel operation without relying on previous process memory.
+    // purchase operation without relying on previous process memory.
     // Caller must hold startup/admission and all competing character writers
     // across BOTH reads and subsequent recovery. Never interpret nullopt as
     // proof of no operation, no debit, or permission to admit a character.
     // No mutation, refund, entitlement grant, or slot release occurs here.
-    inline std::optional<Plan> ReadPendingCommitted(uint32 guid,uint32 account,bool travel)
+    enum class RecoveryKind { Expansion, Travel, Vanilla };
+
+    inline std::optional<Plan> ReadPendingCommitted(uint32 guid,uint32 account,RecoveryKind kind)
     {
         if (!guid || !account) return std::nullopt;
         auto row=CharacterDatabase.Query(
@@ -207,7 +236,8 @@ namespace IndividualProgressionExclusiveExpansion
             f[8].Get<uint32>(),f[9].Get<uint64>(),f[10].Get<uint64>(),
             f[11].Get<uint64>(),f[12].Get<uint32>()};
         if (q.buyerGuid!=guid || q.account!=account || !P::ValidPriceAndShape(q) ||
-            (travel ? q.service!=P::Service::Travel :
+            (kind==RecoveryKind::Travel ? q.service!=P::Service::Travel :
+                kind==RecoveryKind::Vanilla ? !Vanilla(q.service) :
                 (q.service!=P::Service::Tbc && q.service!=P::Service::Wrath)))
             return std::nullopt;
         P::Snapshot before{guid,account,f[13].Get<uint32>(),f[14].Get<uint32>(),
@@ -226,12 +256,17 @@ namespace IndividualProgressionExclusiveExpansion
 
     inline std::optional<Plan> ReadPendingCommittedExpansion(uint32 guid,uint32 account)
     {
-        return ReadPendingCommitted(guid,account,false);
+        return ReadPendingCommitted(guid,account,RecoveryKind::Expansion);
     }
 
     inline std::optional<Plan> ReadPendingCommittedTravel(uint32 guid,uint32 account)
     {
-        return ReadPendingCommitted(guid,account,true);
+        return ReadPendingCommitted(guid,account,RecoveryKind::Travel);
+    }
+
+    inline std::optional<Plan> ReadPendingCommittedVanilla(uint32 guid,uint32 account)
+    {
+        return ReadPendingCommitted(guid,account,RecoveryKind::Vanilla);
     }
 
     // Historical settled ownership, not a current purchase postimage.
