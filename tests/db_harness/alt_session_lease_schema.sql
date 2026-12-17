@@ -53,3 +53,18 @@ CREATE TABLE harness_alt_reserved_fence (
         REFERENCES harness_alt_lease_epoch(guid,account_id,epoch),
     CHECK (reserved_revision > 1)
 ) ENGINE=InnoDB;
+
+-- Positive proof that an unreserved operation was cancelled at its original
+-- lease revision. Separate from a reserved purchase's resolution journal.
+CREATE TABLE harness_alt_reservation_cancel (
+    operation_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    buyer_guid INT UNSIGNED NOT NULL,
+    account_id INT UNSIGNED NOT NULL,
+    lease_epoch BIGINT UNSIGNED NOT NULL,
+    original_revision BIGINT UNSIGNED NOT NULL,
+    cancelled_revision BIGINT UNSIGNED NOT NULL,
+    claim_token BINARY(16) NOT NULL,
+    CONSTRAINT harness_alt_cancel_epoch FOREIGN KEY (buyer_guid,account_id,lease_epoch)
+        REFERENCES harness_alt_lease_epoch(guid,account_id,epoch),
+    CHECK (original_revision > 0 AND cancelled_revision = original_revision + 1)
+) ENGINE=InnoDB;
