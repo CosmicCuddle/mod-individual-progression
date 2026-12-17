@@ -74,6 +74,61 @@ namespace AltSessionHarness
         return tx;
     }
 
+    // A rejected effect needs positive durable fencing BEFORE any owner
+    // reconciliation. Keep the active slot, so normal writers remain
+    // excluded even after the original effect revision is invalidated.
+    inline std::string ExactFencedRejection(Owner const& o, std::uint64_t reservedRevision,
+        P::Quote const& q, P::Snapshot const& before)
+    {
+        return OwnedActive(o,reservedRevision+1)+" AND "+ExactReservationFence(o,reservedRevision,q)+
+            " AND "+H::SnapshotPredicate(before)+" AND "+
+            StringFormat("EXISTS (SELECT 1 FROM ip_alt_resolution WHERE operation_id={} AND buyer_guid={}"
+                " AND outcome=2 AND write_sequence={} AND write_fence={} AND write_token=UNHEX('{}'))"
+                " AND NOT EXISTS (SELECT 1 FROM harness_alt_effect WHERE operation_id={})"
+                " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone WHERE operation_id={})",
+                q.operationId,o.guid,reservedRevision+1,q.sessionEpoch,o.token,q.operationId,q.operationId);
+    }
+
+    inline CharacterDatabaseTransaction FenceRejectedFixture(Owner const& o, std::uint64_t reservedRevision,
+        P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch)
+    {
+        if (!ValidLeaseQuote(o,reservedRevision,q) || reservedRevision<2 || !epoch || !P::ExpectedAfter(q,before,epoch))
+            throw std::invalid_argument("invalid rejection fence");
+        auto tx=CharacterDatabase.BeginTransaction();
+        AdvanceExact(tx,o,q,reservedRevision,30);
+        H::AssertInTransaction(tx,q.operationId,31,
+            OwnedActive(o,reservedRevision+1)+" AND "+H::ReservationPredicate(q,before,epoch)+
+            " AND "+ExactReservationFence(o,reservedRevision,q)+" AND "+H::SnapshotPredicate(before)+
+            StringFormat(" AND NOT EXISTS (SELECT 1 FROM harness_alt_effect WHERE operation_id={})"
+                " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone WHERE operation_id={})",q.operationId,q.operationId));
+        tx->Append(StringFormat("INSERT INTO ip_alt_resolution(operation_id,buyer_guid,outcome,"
+            "write_sequence,write_fence,write_token) VALUES ({},{},2,{},{},UNHEX('{}'))",
+            q.operationId,o.guid,reservedRevision+1,q.sessionEpoch,o.token));
+        H::AssertInTransaction(tx,q.operationId,32,ExactFencedRejection(o,reservedRevision,q,before));
+        return tx;
+    }
+
+    // Exclusive disposable fixture only. The no-op UPDATE locks the exact
+    // lease row; do not use its affected-row count as evidence. Validate
+    // the current lease and immutable rejection before deleting exact slot.
+    // No additional revision change: the rejection was already fenced.
+    inline CharacterDatabaseTransaction ReleaseRejectedFixture(Owner const& o, std::uint64_t reservedRevision,
+        P::Quote const& q, P::Snapshot const& before, bool fixtureMemoryRecovered)
+    {
+        if (!ValidLeaseQuote(o,reservedRevision,q) || reservedRevision<2 || !fixtureMemoryRecovered)
+            throw std::invalid_argument("incomplete rejection recovery");
+        auto tx=CharacterDatabase.BeginTransaction();
+        tx->Append(StringFormat("UPDATE harness_alt_lease_active SET revision=revision"
+            " WHERE BINARY DATABASE()=BINARY 'ip_paid_harness' AND guid={} AND account_id={}"
+            " AND epoch={} AND epoch=({}) AND revision={}",
+            o.guid,o.account,q.sessionEpoch,ExactEpoch(o),reservedRevision+1));
+        H::AssertInTransaction(tx,q.operationId,33,ExactFencedRejection(o,reservedRevision,q,before));
+        tx->Append(StringFormat("DELETE FROM ip_alt_active_operation WHERE buyer_guid={} AND operation_id={}",o.guid,q.operationId));
+        H::AssertInTransaction(tx,q.operationId,34,"ROW_COUNT()=1");
+        H::AssertInTransaction(tx,q.operationId,35,ClearOperation(o));
+        return tx;
+    }
+
     // Fixture-only finalization after simulated owner-state reconciliation.
     // Committed proof requires exact journal + expected postimage.
     // No-effect proof locks and advances the ORIGINAL reserved revision:
