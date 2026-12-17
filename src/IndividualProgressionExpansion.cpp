@@ -218,6 +218,10 @@ uint8 IndividualProgression::GetAccountEffectiveProgression(uint32 accountId)
 
 void IndividualProgression::SetPaidExpansionFlag(Player* player, uint32 index, uint32 value)
 {
+    // Managed receipt changes are reconciled only from verified SQL.
+#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 4
+    if (player->HasPaidExpansionSnapshotLoad()) return;
+#endif
     player->UpdatePlayerSetting(PaidExpansionSettingSource, index, value);
 
     uint8 const bit = BitForSetting(index);
@@ -354,6 +358,11 @@ std::optional<IndividualProgressionAltPurchase::PreparedExpansion> IndividualPro
     IndividualProgressionAltPurchase::Snapshot const& fencedBefore, uint32 purchaseEpoch)
 {
     namespace P = IndividualProgressionAltPurchase;
+#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 4
+    if (!player || !player->HasPaidExpansionSnapshotLoad()) return std::nullopt;
+#else
+    return std::nullopt; // No managed receipt writer boundary on older Core.
+#endif
     if (!player || !player->GetSession() ||
         (fresh.service != P::Service::Tbc && fresh.service != P::Service::Wrath))
         return std::nullopt;
@@ -421,7 +430,7 @@ IndividualProgression::ExpansionReconcileResult IndividualProgression::ApplyVeri
     IndividualProgressionAltPurchase::ExpansionSettlement const& settlement,
     IndividualProgressionAltPurchase::Snapshot const& observed)
 {
-#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 2 && \
+#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 4 && \
     defined(COSMIC_PURCHASE_RECONCILIATION_COMPLETION_API_VERSION) && COSMIC_PURCHASE_RECONCILIATION_COMPLETION_API_VERSION >= 1 && \
     defined(COSMIC_ALT_PROGRESSION_WORLD_CALLBACK_API_VERSION) && COSMIC_ALT_PROGRESSION_WORLD_CALLBACK_API_VERSION >= 1
     namespace P = IndividualProgressionAltPurchase;
@@ -430,6 +439,7 @@ IndividualProgression::ExpansionReconcileResult IndividualProgression::ApplyVeri
     // and conflicting gameplay held, including derived quest/achievement
     // changes. Local lease ownership alone does not establish that fact.
     if (!player || !player->GetSession() || player->GetSession()->GetPlayer()!=player ||
+        !player->HasPaidExpansionSnapshotLoad() ||
         !player->GetSession()->IsAltProgressionOwnerCallback(player) ||
         !CanPrepareExpansionReconciliation(player,plan,settlement,observed))
         return Result::Refused;
@@ -520,6 +530,11 @@ void IndividualProgression::EvaluatePaidExpansionGrandfather(Player* player)
     if (!player || !StoreWritesAllowed(IsPaidExpansionActive(), PaidExpansionStoreSaving()))
         return;
 
+    // Grandfathering and its evaluation marker need their own durable
+    // managed write before experimental activation. Preserve legacy mode.
+#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 4
+    if (player->HasPaidExpansionSnapshotLoad()) return;
+#endif
     CharacterFacts const facts = GetExpansionFacts(player);
     if (!facts.gated)
         return;
