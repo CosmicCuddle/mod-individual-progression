@@ -1427,3 +1427,15 @@ Focused native tests require every completeness family independently, exercise t
 | Dependencies | Checked Core transaction API, disposable lease/effect schema, exclusive harness owner. |
 | Status / risks | Source only; no production takeover or live memory proof, no native tests. See [checkpoint](ALT_PROGRESSION_INTERRUPTED_RECOVERY_2026-12-16.md). |
 | Rollback | Isolated fixture, no live state. |
+
+
+## Character Services alt progression — Part 05 runtime consumers and tariff validation (2026-12-17)
+
+| Field | Record |
+|---|---|
+| Intended behaviour | Normal-human milestone evidence only; exact settled 50g travel entitlement unphases five approved flight masters for the purchaser; TBC/Wrath settlement delivery is one-shot, checks live postimage and never charges again; runtime eligibility enforces 2500g/7500g in new mode. |
+| Owning component | IP IndividualProgression.cpp, IndividualProgressionPlayer.cpp, IndividualProgressionAwareness.cpp, IndividualProgressionExpansion.cpp/.h, IndividualProgressionExpansionPurchasePreparation.h; alt_purchase_contract.cpp regression cases. |
+| Source | f8811d0b, 044a461b, 8a7f2c32 on feature/alt-progression-reconcile-20261216. |
+| Dependencies | Matching Core managed attachment, canonical receipt and ordered purchase coordinator; candidate disposable MySQL schema; exact taxi node and faction checks; default-OFF feature flags. |
+| Status | Development source only; latest revisions untested. No normal admission/purchase caller; verified earned/legacy provenance, all conflicting writers, final save/recovery, travel immediate settlement and acceptance outstanding. |
+| Rollback | No live changes. Preserve current stable and candidate branch; do not enable or apply candidate schema to live DB. Retain existing normal progression and all identity services. |
