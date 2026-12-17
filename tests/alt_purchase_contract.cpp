@@ -35,6 +35,10 @@ static_assert(ValidPriceAndShape({101,1,42,9,Service::Tbc,7,7,0,0,0,4,5,25000000
 static_assert(!ValidPriceAndShape({101,1,42,9,Service::Tbc,7,8,0,0,0,4,5,25000000}));
 static_assert(!ValidPriceAndShape({101,1,42,9,Service::Tbc,7,7,0,2,3,4,5,25000000}));
 static_assert(ValidPriceAndShape({102,1,42,9,Service::Wrath,13,13,0,0,0,4,5,75000000}));
+static_assert(!ValidPriceAndShape({101,1,42,9,Service::Tbc,7,7,0,0,0,4,5,10000000}));
+static_assert(!ValidPriceAndShape({102,1,42,9,Service::Wrath,13,13,0,0,0,4,5,30000000}));
+static_assert(!ValidPriceAndShape({101,1,42,9,Service::Tbc,7,7,0,0,0,4,5,0}));
+static_assert(!ValidPriceAndShape({102,1,42,9,Service::Wrath,13,13,0,0,0,4,5,74999999}));
 static_assert(!ValidPriceAndShape({102,1,42,9,Service::Wrath,13,14,0,0,0,4,5,75000000}));
 static_assert(ValidPriceAndShape({103,1,42,9,Service::Travel,7,7,0,2,3,4,5,500000}));
 #include "../src/IndividualProgressionAltObservation.h"

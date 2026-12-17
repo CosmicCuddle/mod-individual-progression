@@ -461,6 +461,23 @@ PurchaseResult IndividualProgression::CanPurchaseExpansion(Player* player, uint8
         costCopper > static_cast<uint32>(std::numeric_limits<int32>::max()))
         return PurchaseResult::InvalidRequest;
 
+    // Managed purchase callers and the NPC must use the same fixed tariff.
+    // The old public check accepted an arbitrary amount, including zero.
+    // Only tighten the new mode; preserve the established legacy behavior.
+    if (sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
+    {
+        namespace T=IndividualProgressionAltTariff;
+        if (!IsKnownEra(eraValue) ||
+            costCopper!=(static_cast<Era>(eraValue)==Era::Tbc?T::TbcCopper:T::WrathCopper))
+            return PurchaseResult::InvalidRequest;
+        if (!player->GetSession() || player->GetSession()->IsHeadless() ||
+            player->GetSession()->GetSecurity()!=SEC_PLAYER || player->IsGameMaster() ||
+            isGMAccount(player) || !isNormalAccount(player))
+            return PurchaseResult::NotApplicable;
+        if (player->IsBeingTeleportedNear())
+            return PurchaseResult::InvalidRequest;
+    }
+
     // Money is always saved; the purchase flag only if the store is saving.
     if (IsPaidExpansionActive() && !StoreWritesAllowed(true, PaidExpansionStoreSaving()))
         return PurchaseResult::FeatureInactive;
