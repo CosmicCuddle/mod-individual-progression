@@ -20,6 +20,10 @@
 #ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
 #include "IndividualProgressionManagedPurchaseSql.h"
 #include "IndividualProgressionExclusiveExpansionSql.h"
+#include "ObjectAccessor.h"
+#include "WorldSessionMgr.h"
+#include "TC9Sidecar.h"
+#include "ScriptDefines/WorldScript.h"
 #endif
 #include "World.h"
 #include <ctime>
@@ -1111,8 +1115,90 @@ public:
     }
 };
 
+#ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
+// Before World::SetInitialWorldSettings returns: network listeners, CLI,
+// remote access and world update have not started in the matched Core.
+// Never use the later OnStartup hook (network already listening there).
+class IndividualProgression_ExclusivePurchaseStartupRecovery final : public WorldScript
+{
+public:
+    IndividualProgression_ExclusivePurchaseStartupRecovery()
+        : WorldScript("IndividualProgression_ExclusivePurchaseStartupRecovery") { }
+
+    void OnBeforeWorldInitialized() override
+    {
+        namespace X=IndividualProgressionExclusiveExpansion;
+        static bool invoked=false;
+        if (invoked) return;
+        invoked=true;
+        // Default OFF; do not silently commission a production schema.
+        // Shared/cluster writers cannot be proven absent here.
+        if (!sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalLoginSnapshot",false) ||
+            sToCloud9Sidecar->ClusterModeEnabled() ||
+            sWorldSessionMgr->GetActiveAndQueuedSessionCount()!=0 || sWorldSessionMgr->GetPlayerCount()!=0)
+            return;
+
+        auto schema=CharacterDatabase.Query(
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()"
+            " AND TABLE_TYPE='BASE TABLE' AND ENGINE='InnoDB' AND BINARY TABLE_NAME IN ("
+            "'ip_alt_operation','ip_alt_active_operation','ip_alt_resolution','ip_alt_travel',"
+            "'ip_alt_purchased_milestone','ip_alt_managed_assertion','ip_alt_managed_reserved_fence',"
+            "'ip_alt_managed_effect','cosmic_character_owner_active')");
+        if (!schema || schema->GetRowCount()!=1 || schema->Fetch()[0].Get<uint64>()!=9)
+        {
+            LOG_WARN("module","Alt Progression startup recovery: schema unavailable; retained purchases not released");
+            return;
+        }
+        auto rows=CharacterDatabase.Query(
+            "SELECT a.buyer_guid,o.buyer_account,o.service FROM ip_alt_active_operation a"
+            " JOIN ip_alt_operation o ON o.operation_id=a.operation_id AND o.buyer_guid=a.buyer_guid"
+            " JOIN characters c ON c.guid=a.buyer_guid AND c.account=o.buyer_account"
+            " WHERE c.online=0 AND c.deleteDate IS NULL ORDER BY a.buyer_guid LIMIT 257");
+        if (!rows) return;
+        if (rows->GetRowCount()>256)
+        {
+            LOG_WARN("module","Alt Progression startup recovery: too many retained purchases; manual review required");
+            return;
+        }
+        unsigned recovered=0,held=0;
+        do
+        {
+            auto* fields=rows->Fetch();
+            uint32 guid=fields[0].Get<uint32>(),account=fields[1].Get<uint32>();
+            auto service=static_cast<X::P::Service>(fields[2].Get<uint8>());
+            auto noLiveOwner=[&]
+            {
+                return guid && account &&
+                    !sWorldSessionMgr->GetActiveAndQueuedSessionCount() &&
+                    !sWorldSessionMgr->FindSession(account) &&
+                    !sWorldSessionMgr->FindOfflineSession(account) &&
+                    !sWorldSessionMgr->FindOfflineSessionForCharacterGUID(guid) &&
+                    !ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(guid)) &&
+                    !sWorldSessionMgr->BlocksLegacyCharacterAdmission(account,guid);
+            };
+            if (!noLiveOwner()) { ++held; continue; }
+            auto plan=service==X::P::Service::Travel ? X::ReadPendingCommittedTravel(guid,account) :
+                X::Vanilla(service) ? X::ReadPendingCommittedVanilla(guid,account) :
+                X::ReadPendingCommittedExpansion(guid,account);
+            // No in-memory character has been loaded. A subsequent fresh
+            // admission must read the settled DB state, not an old holder.
+            // Busy or uncertain: retain recovery protection; never re-debit.
+            if (plan && X::FinishOfflineRecovery(*plan,noLiveOwner())==X::Result::VerifiedCommit)
+                ++recovered;
+            else
+                ++held;
+        } while (rows->NextRow());
+        LOG_INFO("module","Alt Progression startup recovery: {} verified settlements, {} held for review",
+            recovered,held);
+    }
+};
+#endif
+
 void AddSC_ip_paid_expansion()
 {
+#ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
+    new IndividualProgression_ExclusivePurchaseStartupRecovery();
+#endif
     new IndividualProgression_PaidExpansionPlayerScript();
     new IndividualProgression_PaidExpansionQuestGossip();
     new IndividualProgression_PaidTbcQuestRewardPacketGuard();
