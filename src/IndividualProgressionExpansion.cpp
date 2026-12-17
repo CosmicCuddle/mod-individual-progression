@@ -263,6 +263,9 @@ IndividualProgression::ReadAltObservationReports(Player* buyer)
             return !f[journal].IsNull() && !f[raw].IsNull() &&
                 f[journal].Get<std::string>()==f[raw].Get<std::string>();
         };
+        // A previously journalled source which has disappeared is not an
+        // ordinary absent row. Suppress the entire diagnostic candidate.
+        if ((f[2].IsNull() && !f[6].IsNull()) || (f[4].IsNull() && !f[7].IsNull())) continue;
         auto stage=O::Ceiling({!f[2].IsNull(),exact(6,8),boss},
             {!f[4].IsNull(),exact(7,9),quest},account,f[10].Get<uint32>(),f[11].Get<uint32>());
         if (stage && *stage)
