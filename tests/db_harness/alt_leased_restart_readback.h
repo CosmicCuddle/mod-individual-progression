@@ -49,7 +49,7 @@ namespace AltSessionHarness
     }
     // Restore exact original quote and preimage from immutable records,
     // not from a newly calculated price, mutable revision or live cache.
-    inline std::optional<PendingRecord> ReadPending(std::uint32_t guid)
+    inline std::optional<PendingRecord> ReadPending(std::uint32_t guid, bool fencedRejection=false)
     {
         if (!guid) return std::nullopt;
         auto result = CharacterDatabase.Query(
@@ -68,11 +68,28 @@ namespace AltSessionHarness
             " AND e.epoch=l.epoch AND e.claim_token=f.claim_token"
             " JOIN characters c ON c.guid=o.buyer_guid AND c.account=o.buyer_account"
             " WHERE BINARY DATABASE()=BINARY 'ip_paid_harness' AND a.buyer_guid={}"
-            " AND NOT EXISTS (SELECT 1 FROM ip_alt_resolution r WHERE r.operation_id=o.operation_id)",guid);
+            " AND (({}=0 AND NOT EXISTS (SELECT 1 FROM ip_alt_resolution r WHERE r.operation_id=o.operation_id))"
+            " OR ({}=1 AND EXISTS (SELECT 1 FROM ip_alt_resolution r WHERE r.operation_id=o.operation_id"
+            " AND r.buyer_guid=o.buyer_guid AND r.outcome=2 AND r.write_sequence=f.reserved_revision+1"
+            " AND r.write_fence=o.session_epoch AND r.write_token=f.claim_token)))",guid,
+            fencedRejection?1:0,fencedRejection?1:0);
         if (!result || result->GetRowCount()!=1) return std::nullopt;
         auto p=DecodeRecord(result->Fetch(),guid);
-        if (!p || (p->activeRevision!=p->reservedRevision &&
-            p->activeRevision!=p->reservedRevision+1))
+        if (!p || (fencedRejection ? p->activeRevision!=p->reservedRevision+1 :
+            (p->activeRevision!=p->reservedRevision && p->activeRevision!=p->reservedRevision+1)))
+            return std::nullopt;
+        return p;
+    }
+
+    // Reconstruct the exact fenced rejection with its active slot still
+    // present. A resolved journal alone does not prove slot release.
+    inline std::optional<PendingRecord> ReadFencedRejection(std::uint32_t guid)
+    {
+        auto p=ReadPending(guid,true);
+        if (!p) return std::nullopt;
+        auto result=CharacterDatabase.Query("SELECT IF(BINARY DATABASE()=BINARY 'ip_paid_harness' AND ({}),1,0)",
+            ExactFencedRejection(p->owner,p->reservedRevision,p->quote,p->before));
+        if (!result || result->GetRowCount()!=1 || result->Fetch()[0].IsNull() || result->Fetch()[0].Get<uint32>()!=1)
             return std::nullopt;
         return p;
     }

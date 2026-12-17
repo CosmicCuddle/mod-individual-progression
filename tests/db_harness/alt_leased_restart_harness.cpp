@@ -39,7 +39,7 @@ static bool Execute(CharacterDatabaseTransaction tx)
 static void Seed(std::uint32_t guid,bool commit)
 {
     constexpr uint32_t epoch=1800000000;
-    Owner owner{guid,1,commit?"00000000000000000000000000000114":"00000000000000000000000000000115"};
+    Owner owner{guid,1,commit?"00000000000000000000000000000114":guid==1216?"00000000000000000000000000000116":"00000000000000000000000000000115"};
     if (!Check(Execute(Claim(owner)),"seed lease claim")) return;
     auto r=CharacterDatabase.Query(ExactEpoch(owner));
     auto lease=r?r->Fetch()[0].Get<uint64>():0;
@@ -52,6 +52,14 @@ static void Seed(std::uint32_t guid,bool commit)
         // Discard acknowledgement; confirm only via durable observation.
         (void)Execute(Apply(owner,2,q,before,epoch));
     }
+    if (guid==1216)
+    {
+        if (!Check(Execute(FenceRejectedFixture(owner,2,q,before,epoch)),"seed fenced rejection with retained active slot")) return;
+        auto fenced=ReadFencedRejection(guid);
+        Check(fenced && !ReadPending(guid) && !ReadResolved(guid,q.operationId),
+            "retained rejection is neither pending effect nor released resolution");
+        return;
+    }
     auto pending=ReadPending(guid);
     Check(pending && pending->reservedRevision==2 &&
         ObservePending(*pending)==(commit?P::Outcome::VerifiedCommit:P::Outcome::VerifiedNoEffect),
@@ -61,10 +69,10 @@ static void Seed(std::uint32_t guid,bool commit)
 }
 static void Recover(std::uint32_t guid,bool commit,bool stopAfterResolution)
 {
-    auto pending=ReadPending(guid);
+    auto pending=guid==1216?ReadFencedRejection(guid):ReadPending(guid);
     if (!Check(bool(pending),"read immutable pending operation after seed exit")) return;
     auto const& p=*pending;
-    auto outcome=ObservePending(p);
+    auto outcome=guid==1216?P::Outcome::VerifiedNoEffect:ObservePending(p);
     if (!Check(outcome==(commit?P::Outcome::VerifiedCommit:P::Outcome::VerifiedNoEffect),
         "readback identifies committed or never-submitted effect")) return;
     auto altered=p;
@@ -76,7 +84,20 @@ static void Recover(std::uint32_t guid,bool commit,bool stopAfterResolution)
     // the actual Player state; this executable cannot establish that.
     auto after=P::ExpectedAfter(p.quote,p.before,p.purchaseEpoch);
     if (!after) { Check(false,"missing expected effects"); return; }
-    if (!Check(Execute(ResolveFixture(p.owner,p.reservedRevision,p.quote,p.before,
+    if (guid==1216)
+    {
+        Check(!ReadResolved(guid,p.quote.operationId) && !Execute(Release(p.owner,p.activeRevision)),
+            "retained rejection refuses retirement before slot release");
+        Check(!Execute(Apply(p.owner,p.reservedRevision,p.quote,p.before,p.purchaseEpoch)),
+            "old debit remains fenced after process exit");
+        bool refused=false;
+        try { (void)ReleaseRejectedFixture(p.owner,p.reservedRevision,p.quote,p.before,false); }
+        catch (std::invalid_argument const&) { refused=true; }
+        Check(refused,"retained slot requires recovery proof before release");
+        if (!Check(Execute(ReleaseRejectedFixture(p.owner,p.reservedRevision,p.quote,p.before,true)),
+            "recover fenced rejection and release exact retained slot")) return;
+    }
+    else if (!Check(Execute(ResolveFixture(p.owner,p.reservedRevision,p.quote,p.before,
         p.purchaseEpoch,outcome,true)),"resolve under exact persisted fence")) return;
     auto resolved=ReadResolved(guid,p.quote.operationId);
     if (!Check(resolved && !resolved->retired && ObserveResolved(*resolved),
@@ -89,7 +110,7 @@ static void Recover(std::uint32_t guid,bool commit,bool stopAfterResolution)
     Check(Execute(RetireResolved(*resolved)),"retire recovered old session");
     auto retired=ReadResolved(guid,p.quote.operationId);
     if (!Check(retired && retired->retired && ObserveResolved(*retired),"positive retirement evidence")) return;
-    Owner next{guid,1,commit?"00000000000000000000000000000214":"00000000000000000000000000000215"};
+    Owner next{guid,1,commit?"00000000000000000000000000000214":guid==1216?"00000000000000000000000000000216":"00000000000000000000000000000215"};
     if (!Check(Execute(Claim(next)),"fresh session admitted")) return;
     auto r=CharacterDatabase.Query(ExactEpoch(next));
     Check(r && r->Fetch()[0].Get<uint64>()>p.quote.sessionEpoch,"new epoch never reuses old epoch");
@@ -117,7 +138,7 @@ static void ResumeRetirement(std::uint32_t guid,bool commit,bool stopAfterRetire
             "verify retirement from DB, not acknowledgement")) return;
     }
     if (stopAfterRetirement) return;
-    Owner next{guid,1,commit?"00000000000000000000000000000214":"00000000000000000000000000000215"};
+    Owner next{guid,1,commit?"00000000000000000000000000000214":guid==1216?"00000000000000000000000000000216":"00000000000000000000000000000215"};
     (void)Execute(Claim(next));
     if (!Check(Predicate(OwnedActive(next,1)),"fresh claim positively verified")) return;
     Check(!ReadResolved(guid,operation),"old resolved evidence unavailable under new owner");
@@ -136,19 +157,19 @@ int main(int argc,char** argv)
     CharacterDatabase.SetConnectionInfo(argv[1],2,1);
     if (CharacterDatabase.Open() || !CharacterDatabase.PrepareStatements()) return 2;
     bool safe=Predicate("BINARY DATABASE()=BINARY 'ip_paid_harness'"
-        " AND (SELECT COUNT(*) FROM characters WHERE guid IN (1214,1215) AND account=1)=2");
+        " AND (SELECT COUNT(*) FROM characters WHERE guid IN (1214,1215,1216) AND account=1)=3");
     if (safe && mode=="seed")
-        safe=Predicate("NOT EXISTS (SELECT 1 FROM harness_alt_lease_epoch WHERE guid IN (1214,1215))"
-            " AND NOT EXISTS (SELECT 1 FROM ip_alt_operation WHERE buyer_guid IN (1214,1215))"
-            " AND (SELECT COUNT(*) FROM characters WHERE guid IN (1214,1215) AND money=40000000)=2");
+        safe=Predicate("NOT EXISTS (SELECT 1 FROM harness_alt_lease_epoch WHERE guid IN (1214,1215,1216))"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_operation WHERE buyer_guid IN (1214,1215,1216))"
+            " AND (SELECT COUNT(*) FROM characters WHERE guid IN (1214,1215,1216) AND money=40000000)=3");
     if (safe && (mode=="recover" || mode=="resolve-only"))
-        safe=Predicate("(SELECT COUNT(*) FROM ip_alt_active_operation WHERE buyer_guid IN (1214,1215))=2");
+        safe=Predicate("(SELECT COUNT(*) FROM ip_alt_active_operation WHERE buyer_guid IN (1214,1215,1216))=3");
     if (safe)
     {
-        if (mode=="seed") { Seed(1214,true); Seed(1215,false); }
+        if (mode=="seed") { Seed(1214,true); Seed(1215,false); Seed(1216,false); }
         else if (mode=="recover" || mode=="resolve-only")
-        { Recover(1214,true,mode=="resolve-only"); Recover(1215,false,mode=="resolve-only"); }
-        else { ResumeRetirement(1214,true,mode=="retire-only"); ResumeRetirement(1215,false,mode=="retire-only"); }
+        { Recover(1214,true,mode=="resolve-only"); Recover(1215,false,mode=="resolve-only"); Recover(1216,false,mode=="resolve-only"); }
+        else { ResumeRetirement(1214,true,mode=="retire-only"); ResumeRetirement(1215,false,mode=="retire-only"); ResumeRetirement(1216,false,mode=="retire-only"); }
     }
     CharacterDatabase.Close(); MySQL::Library_End();
     return !safe?2:failures?1:0;
