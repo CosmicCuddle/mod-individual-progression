@@ -1143,8 +1143,8 @@ public:
             " AND TABLE_TYPE='BASE TABLE' AND ENGINE='InnoDB' AND BINARY TABLE_NAME IN ("
             "'ip_alt_operation','ip_alt_active_operation','ip_alt_resolution','ip_alt_travel',"
             "'ip_alt_purchased_milestone','ip_alt_managed_assertion','ip_alt_managed_reserved_fence',"
-            "'ip_alt_managed_effect','cosmic_character_owner_active')");
-        if (!schema || schema->GetRowCount()!=1 || schema->Fetch()[0].Get<uint64>()!=9)
+            "'ip_alt_managed_effect','ip_alt_managed_cancel','cosmic_character_owner_active')");
+        if (!schema || schema->GetRowCount()!=1 || schema->Fetch()[0].Get<uint64>()!=10)
         {
             LOG_WARN("module","Alt Progression startup recovery: schema unavailable; retained purchases not released");
             return;
