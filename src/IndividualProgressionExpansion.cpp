@@ -19,6 +19,7 @@
 #endif
 #ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
 #include "IndividualProgressionManagedPurchaseSql.h"
+#include "IndividualProgressionExclusiveExpansionSql.h"
 #endif
 #include "World.h"
 #include <ctime>
@@ -325,8 +326,14 @@ void IndividualProgression::LoadAltTravelEntitlement(Player* player)
         " AND o.reference_guid<>0 AND o.reference_guid<>o.buyer_guid"
         " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.operation_id=o.operation_id)",
         guid,account);
-    if (!row) return;
-    auto const operation=row->Fetch()[0].Get<uint64>();
+    uint64 operation=row && row->GetRowCount()==1 ? row->Fetch()[0].Get<uint64>() : 0;
+#ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
+    // The narrow purchase path has its own positive settlement proof.
+    // Never infer ownership from an unconfirmed travel row or require the
+    // original gold/reference to remain unchanged after settlement.
+    if (!operation)
+        operation=IndividualProgressionExclusiveExpansion::ReadSettledTravelOperation(guid,account);
+#endif
     if (!operation || !player->GetSession() || player->GetSession()->GetAccountId()!=account) return;
     {
         std::unique_lock<std::shared_mutex> lock(_altTravelLoginLock);
