@@ -5,6 +5,7 @@
 // conflicting writer coverage remain mandatory. Never submit via legacy pool.
 #pragma once
 #include "ManagedCharacterAdmissionSql.h"
+#include "ManagedCharacterCoordinator.h"
 #include "IndividualProgressionAltPurchaseReadback.h"
 #include <limits>
 #include <stdexcept>
@@ -494,4 +495,28 @@ namespace IndividualProgressionManagedPurchase
             " AND "+StringFormat("EXISTS (SELECT 1 FROM ip_alt_resolution WHERE operation_id={} AND buyer_guid={} AND outcome={} AND write_sequence={} AND write_fence={} AND write_token=UNHEX('{}'))",
                 q.operationId,o.guid,committed?1:2,p.fence.revision+2,q.sessionEpoch,o.token);
     }
+    // Bind immutable values, not a Player or WorldSession pointer. Core
+    // retains this plan across world ticks; eligibility and owner-state
+    // reconciliation are external, exact owner-context responsibilities.
+    inline W::ManagedCharacterCoordinator::PurchaseSql CoordinatorSql(Plan const& p)
+    {
+        Require(p);
+        return {p.fence,p.quote.operationId,
+            [p]{return Reserve(p);},
+            [p]{return Apply(p);},
+            [p]{return FenceRejected(p);},
+            [p](W::MutationOutcome outcome)
+            {
+                if (outcome==W::MutationOutcome::VerifiedCommit) return Settle(p,P::Outcome::VerifiedCommit,true);
+                if (outcome==W::MutationOutcome::VerifiedNoEffect) return Settle(p,P::Outcome::VerifiedNoEffect,true);
+                throw std::invalid_argument("invalid managed outcome");
+            },
+            Reserved(p),Committed(p),
+            Reserved(p)+" AND "+StringFormat(
+                "NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect WHERE operation_id={})"
+                " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone WHERE operation_id={})",
+                p.quote.operationId,p.quote.operationId),
+            Rejected(p),Settled(p,P::Outcome::VerifiedCommit),Settled(p,P::Outcome::VerifiedNoEffect)};
+    }
+
 }
