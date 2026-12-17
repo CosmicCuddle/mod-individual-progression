@@ -421,7 +421,8 @@ IndividualProgression::ExpansionReconcileResult IndividualProgression::ApplyVeri
     IndividualProgressionAltPurchase::ExpansionSettlement const& settlement,
     IndividualProgressionAltPurchase::Snapshot const& observed)
 {
-#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 2
+#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 2 && \
+    defined(COSMIC_PURCHASE_RECONCILIATION_COMPLETION_API_VERSION) && COSMIC_PURCHASE_RECONCILIATION_COMPLETION_API_VERSION >= 1
     namespace P = IndividualProgressionAltPurchase;
     using Result = ExpansionReconcileResult;
     // Caller must be on the actual Player owner context, with all writers
@@ -442,7 +443,15 @@ IndividualProgression::ExpansionReconcileResult IndividualProgression::ApplyVeri
     try
     {
         if (settlement.outcome == P::Outcome::VerifiedNoEffect)
-            return Result::NoEffect;
+        {
+            // CanPrepareExpansionReconciliation verified the unchanged live
+            // preimage and durable no-effect outcome before the claim.
+            return leases.CompletePurchaseReconciliation(
+                {settlement.guid,settlement.account,settlement.sessionEpoch},
+                settlement.originalRevision,settlement.operationId,
+                Acore::CharacterWriteOrdering::MutationOutcome::VerifiedNoEffect)
+                ? Result::NoEffect : Result::BlockedAfterStart;
+        }
 
         {
             std::unique_lock<std::shared_mutex> lock(_paidExpansionLock);
@@ -472,7 +481,11 @@ IndividualProgression::ExpansionReconcileResult IndividualProgression::ApplyVeri
             return Result::BlockedAfterStart;
         // No SaveToDB, slot release, phasing refresh or success message.
         // The owner must settle all derived writes and the durable slot.
-        return Result::Applied;
+        return leases.CompletePurchaseReconciliation(
+            {settlement.guid,settlement.account,settlement.sessionEpoch},
+            settlement.originalRevision,settlement.operationId,
+            Acore::CharacterWriteOrdering::MutationOutcome::VerifiedCommit)
+            ? Result::Applied : Result::BlockedAfterStart;
     }
     catch (...)
     {
