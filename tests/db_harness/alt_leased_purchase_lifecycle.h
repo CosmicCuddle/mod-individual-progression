@@ -81,6 +81,7 @@ namespace AltSessionHarness
         P::Quote const& q, P::Snapshot const& before)
     {
         return OwnedActive(o,reservedRevision+1)+" AND "+ExactReservationFence(o,reservedRevision,q)+
+            StringFormat(" AND EXISTS (SELECT 1 FROM ip_alt_active_operation WHERE buyer_guid={} AND operation_id={})",o.guid,q.operationId)+
             " AND "+H::SnapshotPredicate(before)+" AND "+
             StringFormat("EXISTS (SELECT 1 FROM ip_alt_resolution WHERE operation_id={} AND buyer_guid={}"
                 " AND outcome=2 AND write_sequence={} AND write_fence={} AND write_token=UNHEX('{}'))"
