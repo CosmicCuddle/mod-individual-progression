@@ -64,6 +64,11 @@ CREATE TABLE harness_alt_reservation_cancel (
     original_revision BIGINT UNSIGNED NOT NULL,
     cancelled_revision BIGINT UNSIGNED NOT NULL,
     claim_token BINARY(16) NOT NULL,
+    before_money INT UNSIGNED NOT NULL,
+    before_rewarded_mask INT UNSIGNED NOT NULL,
+    before_purchased_mask INT UNSIGNED NOT NULL,
+    before_travel_operation BIGINT UNSIGNED NOT NULL,
+    before_expansion_raw BLOB NULL,
     CONSTRAINT harness_alt_cancel_epoch FOREIGN KEY (buyer_guid,account_id,lease_epoch)
         REFERENCES harness_alt_lease_epoch(guid,account_id,epoch),
     CHECK (original_revision > 0 AND cancelled_revision = original_revision + 1)

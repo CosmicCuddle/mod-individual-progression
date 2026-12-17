@@ -28,15 +28,25 @@ namespace AltSessionHarness
             q.operationId,q.operationId);
     }
 
+    inline std::string ExactCancellationJournal(Owner const& o, std::uint64_t revision,
+        std::uint64_t operation, std::uint64_t lease, P::Snapshot const& before)
+    {
+        auto receipt=before.expansionRowPresent ? StringFormat("HEX(before_expansion_raw)='{}'",H::Hex(before.expansionRaw)):
+            std::string("before_expansion_raw IS NULL");
+        return StringFormat("EXISTS (SELECT 1 FROM harness_alt_reservation_cancel WHERE operation_id={}"
+            " AND buyer_guid={} AND account_id={} AND lease_epoch={} AND original_revision={}"
+            " AND cancelled_revision={} AND claim_token=UNHEX('{}') AND before_money={}"
+            " AND before_rewarded_mask={} AND before_purchased_mask={} AND before_travel_operation={} AND {})",
+            operation,o.guid,o.account,lease,revision,revision+1,o.token,before.money,
+            before.rewardedMarkers,before.purchasedMarkers,before.travelOperation,receipt);
+    }
+
     inline std::string ExactCancelledReservation(Owner const& o, std::uint64_t revision,
         P::Quote const& q, P::Snapshot const& before)
     {
         return OwnedActive(o,revision+1)+" AND "+ClearOperation(o)+" AND "+NoReservation(q)+
             " AND "+H::SnapshotPredicate(before)+" AND "+
-            StringFormat("EXISTS (SELECT 1 FROM harness_alt_reservation_cancel WHERE operation_id={}"
-                " AND buyer_guid={} AND account_id={} AND lease_epoch={} AND original_revision={}"
-                " AND cancelled_revision={} AND claim_token=UNHEX('{}'))",
-                q.operationId,o.guid,o.account,q.sessionEpoch,revision,revision+1,o.token);
+            ExactCancellationJournal(o,revision,q.operationId,q.sessionEpoch,before);
     }
 
     // Absence is only a candidate. Advance the exact original lease revision
@@ -55,9 +65,13 @@ namespace AltSessionHarness
         H::AssertInTransaction(tx,q.operationId,40,"ROW_COUNT()=1");
         H::AssertInTransaction(tx,q.operationId,41,OwnedActive(o,revision+1)+" AND "+ClearOperation(o)+
             " AND "+NoReservation(q)+" AND "+H::SnapshotPredicate(before));
+        auto raw=before.expansionRowPresent?StringFormat("UNHEX('{}')",H::Hex(before.expansionRaw)):std::string("NULL");
         tx->Append(StringFormat("INSERT INTO harness_alt_reservation_cancel(operation_id,buyer_guid,account_id,"
-            "lease_epoch,original_revision,cancelled_revision,claim_token) VALUES ({},{},{},{},{},{},UNHEX('{}'))",
-            q.operationId,o.guid,o.account,q.sessionEpoch,revision,revision+1,o.token));
+            "lease_epoch,original_revision,cancelled_revision,claim_token,before_money,before_rewarded_mask,"
+            "before_purchased_mask,before_travel_operation,before_expansion_raw)"
+            " VALUES ({},{},{},{},{},{},UNHEX('{}'),{},{},{},{},{})",
+            q.operationId,o.guid,o.account,q.sessionEpoch,revision,revision+1,o.token,before.money,
+            before.rewardedMarkers,before.purchasedMarkers,before.travelOperation,raw));
         H::AssertInTransaction(tx,q.operationId,42,ExactCancelledReservation(o,revision,q,before));
         return tx;
     }
