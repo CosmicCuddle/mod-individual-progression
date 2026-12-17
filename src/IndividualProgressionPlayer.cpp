@@ -748,7 +748,9 @@ public:
 #if defined(COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION) && COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION >= 1
                 // Record only this actual reward callback, not the hidden
                 // stage marker or a generic/forced progression grant.
-                if (player->GetQuestRewardStatus(quest->GetQuestId()) &&
+                if (player->GetSession() && !player->GetSession()->IsHeadless() &&
+                    player->GetSession()->GetSecurity()==SEC_PLAYER && !player->IsGameMaster() &&
+                    !sIndividualProgression->isGMAccount(player) && player->GetQuestRewardStatus(quest->GetQuestId()) &&
                     (!sIndividualProgression->progressionLimit || sIndividualProgression->progressionLimit>=PROGRESSION_PRE_AQ) &&
                     sIndividualProgression->IsAutomaticGrantAllowed(player,PROGRESSION_PRE_AQ))
                     (void)player->RecordAltProgressionObservation(true,PROGRESSION_PRE_AQ,quest->GetQuestId());
@@ -762,7 +764,9 @@ public:
 #if defined(COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION) && COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION >= 1
                 // Record only this actual reward callback, not the hidden
                 // stage marker or a generic/forced progression grant.
-                if (player->GetQuestRewardStatus(quest->GetQuestId()) &&
+                if (player->GetSession() && !player->GetSession()->IsHeadless() &&
+                    player->GetSession()->GetSecurity()==SEC_PLAYER && !player->IsGameMaster() &&
+                    !sIndividualProgression->isGMAccount(player) && player->GetQuestRewardStatus(quest->GetQuestId()) &&
                     (!sIndividualProgression->progressionLimit || sIndividualProgression->progressionLimit>=PROGRESSION_AQ_WAR) &&
                     sIndividualProgression->IsAutomaticGrantAllowed(player,PROGRESSION_AQ_WAR))
                     (void)player->RecordAltProgressionObservation(true,PROGRESSION_AQ_WAR,quest->GetQuestId());
@@ -776,7 +780,9 @@ public:
 #if defined(COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION) && COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION >= 1
                 // Record only this actual reward callback, not the hidden
                 // stage marker or a generic/forced progression grant.
-                if (player->GetQuestRewardStatus(quest->GetQuestId()) &&
+                if (player->GetSession() && !player->GetSession()->IsHeadless() &&
+                    player->GetSession()->GetSecurity()==SEC_PLAYER && !player->IsGameMaster() &&
+                    !sIndividualProgression->isGMAccount(player) && player->GetQuestRewardStatus(quest->GetQuestId()) &&
                     (!sIndividualProgression->progressionLimit || sIndividualProgression->progressionLimit>=PROGRESSION_PRE_TBC) &&
                     sIndividualProgression->IsAutomaticGrantAllowed(player,PROGRESSION_PRE_TBC))
                     (void)player->RecordAltProgressionObservation(true,PROGRESSION_PRE_TBC,quest->GetQuestId());
