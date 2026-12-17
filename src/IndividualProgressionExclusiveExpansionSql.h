@@ -155,6 +155,50 @@ namespace IndividualProgressionExclusiveExpansion
         return tx;
     }
 
+    // Recovery read: reconstruct the immutable plan of a retained exclusive
+    // expansion operation without relying on any previous process memory.
+    // Caller must hold startup/admission and all competing character writers
+    // across BOTH reads and subsequent recovery. Never interpret nullopt as
+    // proof of no operation, no debit, or permission to admit a character.
+    // No mutation, refund, entitlement grant, or slot release occurs here.
+    inline std::optional<Plan> ReadPendingCommittedExpansion(uint32 guid,uint32 account)
+    {
+        if (!guid || !account) return std::nullopt;
+        auto row=CharacterDatabase.Query(
+            "SELECT o.operation_id,o.buyer_guid,o.buyer_account,o.session_epoch,"
+            "o.service,o.start_stage,o.target_stage,o.ceiling_stage,o.reference_guid,"
+            "o.reference_revision,o.state_revision,o.policy_revision,o.charge_copper,"
+            "o.before_money,o.before_rewarded_mask,o.before_purchased_mask,"
+            "o.before_travel_operation,o.before_expansion_raw,o.purchase_epoch"
+            " FROM ip_alt_active_operation a JOIN ip_alt_operation o"
+            " ON o.operation_id=a.operation_id AND o.buyer_guid=a.buyer_guid"
+            " WHERE a.buyer_guid={} AND o.buyer_account={}",guid,account);
+        if (!row || row->GetRowCount()!=1) return std::nullopt;
+        auto* f=row->Fetch();
+        for (unsigned i=0;i<19;++i)
+            if (f[i].IsNull()) return std::nullopt;
+        P::Quote q{f[0].Get<uint64>(),f[1].Get<uint32>(),f[2].Get<uint32>(),
+            f[3].Get<uint64>(),static_cast<P::Service>(f[4].Get<uint8>()),
+            f[5].Get<uint8>(),f[6].Get<uint8>(),f[7].Get<uint8>(),
+            f[8].Get<uint32>(),f[9].Get<uint64>(),f[10].Get<uint64>(),
+            f[11].Get<uint64>(),f[12].Get<uint32>()};
+        if (q.buyerGuid!=guid || q.account!=account || !P::ValidPriceAndShape(q) ||
+            (q.service!=P::Service::Tbc && q.service!=P::Service::Wrath))
+            return std::nullopt;
+        P::Snapshot before{guid,account,f[13].Get<uint32>(),f[14].Get<uint32>(),
+            f[15].Get<uint32>(),f[16].Get<uint64>(),true,f[17].Get<std::string>()};
+        uint32 epoch=f[18].Get<uint32>();
+        auto after=P::ExpectedAfter(q,before,epoch);
+        if (!after) return std::nullopt;
+        Plan plan{q,before,*after,epoch};
+        if (!Valid(plan)) return std::nullopt;
+        auto proof=CharacterDatabase.Query("SELECT IF(({}),1,0)",Effect(plan));
+        if (!proof || proof->GetRowCount()!=1 || proof->Fetch()[0].IsNull() ||
+            proof->Fetch()[0].Get<uint32>()!=1)
+            return std::nullopt;
+        return plan;
+    }
+
     // Only Busy or PreconditionRejected is a pre-submission refusal.
     // Uncertain retains the caller's quarantine; no retry/refund/fallback.
     inline Result Submit(Plan const& p)
