@@ -49,8 +49,6 @@ public:
         if (!player)
             return;
 
-        sIndividualProgression->LoadAltTravelEntitlement(player);
-
         // F14 identity invalidation must precede *every* new login,
         // including login when IP is disabled or the Player is not yet in
         // world. Otherwise an older verified bot GUID/epoch can survive a
@@ -62,6 +60,7 @@ public:
         IndividualProgression::F14ActorPublicationLoginLease const f14SourceLease =
             sIndividualProgression->CaptureF14ActorPublicationLoginLease();
         sIndividualProgression->ForgetF14VerifiedRandomBotGroupIdentity(player);
+        sIndividualProgression->LoadAltTravelEntitlement(player);
 
         if (!sIndividualProgression->enabled || !player->IsInWorld())
             return;
