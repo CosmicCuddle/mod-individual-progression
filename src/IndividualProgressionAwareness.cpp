@@ -480,8 +480,7 @@ public:
             Player* target = ObjectAccessor::FindConnectedPlayer(player->GetGUID());
             if (sIndividualProgression->hasPassedProgression(target, PROGRESSION_AQ) || sIndividualProgression->isExcludedAccount(target))
                 return true;
-            else
-                return false;
+            return sIndividualProgression->MayUnphaseAltFlightMaster(target,me);
         }
     };
 
@@ -536,8 +535,7 @@ public:
             Player* target = ObjectAccessor::FindConnectedPlayer(player->GetGUID());
             if (sIndividualProgression->hasPassedProgression(target, PROGRESSION_PRE_TBC))
                 return true;
-            else
-                return false;
+            return sIndividualProgression->MayUnphaseAltFlightMaster(target,me);
         }
     };
 

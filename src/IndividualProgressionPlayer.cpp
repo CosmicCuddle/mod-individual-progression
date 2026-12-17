@@ -49,6 +49,8 @@ public:
         if (!player)
             return;
 
+        sIndividualProgression->LoadAltTravelEntitlement(player);
+
         // F14 identity invalidation must precede *every* new login,
         // including login when IP is disabled or the Player is not yet in
         // world. Otherwise an older verified bot GUID/epoch can survive a
@@ -208,10 +210,10 @@ public:
         }
     }
 
-    // Release only the F14 group identity cache; paid entitlement cache is
-    // managed separately and must not be affected by this pilot.
+    // Release login-local visibility state, never durable entitlements.
     void OnPlayerLogout(Player* player) override
     {
+        sIndividualProgression->ForgetAltTravelEntitlement(player);
         sIndividualProgression->ForgetF14VerifiedRandomBotGroupIdentity(player);
     }
 

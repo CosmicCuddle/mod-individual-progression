@@ -658,6 +658,10 @@ public:
     };
     // Read-only diagnostics. NEVER use these reports as verifiedCeiling.
     std::optional<std::vector<AltObservationReport>> ReadAltObservationReports(Player* buyer);
+    // Development snapshot only. Reads are separate from the purchase menu.
+    void LoadAltTravelEntitlement(Player* player);
+    void ForgetAltTravelEntitlement(Player* player);
+    bool MayUnphaseAltFlightMaster(Player* player, Creature const* creature);
     void LoadPaidExpansionEntitlement(Player* player);
     void EvaluatePaidExpansionGrandfather(Player* player);
     void SendPaidExpansionReminder(Player* player);
@@ -689,6 +693,14 @@ private:
     // Missing or invalid RAW settings are unknown, never free purchases.
     std::unordered_map<uint32, IndividualProgressionReceiptPolicy::Ledger> _paidExpansionLedgers;
     std::shared_mutex _paidExpansionLock;
+    struct AltTravelLoginReceipt
+    {
+        Player const* incarnation;
+        uint32 account;
+        uint64 operation;
+    };
+    std::unordered_map<uint32, AltTravelLoginReceipt> _altTravelLoginReceipts;
+    std::shared_mutex _altTravelLoginLock;
 
     // F14 optional GroupSync containment; only positively verified headless
     // Blood Elf / Draenei RandomBots are present, refreshed on each login.

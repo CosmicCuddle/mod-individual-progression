@@ -13,6 +13,7 @@
 
 #include "IndividualProgression.h"
 #include "IndividualProgressionAltObservation.h"
+#include "IndividualProgressionAltTravelPolicy.h"
 #if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 2
 #include "CharacterSessionLeases.h"
 #endif
@@ -280,6 +281,86 @@ IndividualProgression::ReadAltObservationReports(Player* buyer)
 #else
     return std::nullopt;
 #endif
+}
+
+void IndividualProgression::ForgetAltTravelEntitlement(Player* player)
+{
+    if (!player) return;
+    std::unique_lock<std::shared_mutex> lock(_altTravelLoginLock);
+    auto const it=_altTravelLoginReceipts.find(player->GetGUID().GetCounter());
+    // A delayed logout must not erase a different Player incarnation.
+    if (it!=_altTravelLoginReceipts.end() && it->second.incarnation==player)
+        _altTravelLoginReceipts.erase(it);
+}
+
+void IndividualProgression::LoadAltTravelEntitlement(Player* player)
+{
+    if (!player) return;
+    auto const guid=player->GetGUID().GetCounter();
+    {
+        std::unique_lock<std::shared_mutex> lock(_altTravelLoginLock);
+        _altTravelLoginReceipts.erase(guid);
+    }
+#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 4
+    // Only managed development logins can use the disposable schema.
+    // Do not use the sale switch to revoke an already settled entitlement.
+    if (!enabled || !player->IsInWorld() || !player->HasPaidExpansionSnapshotLoad() ||
+        !player->GetSession() || player->GetSession()->IsHeadless() ||
+        player->GetSession()->GetSecurity()!=SEC_PLAYER || player->IsGameMaster() ||
+        isGMAccount(player) || !isNormalAccount(player)) return;
+    auto const account=player->GetSession()->GetAccountId();
+    // Positive proof of a settled, exact 50g travel operation for this
+    // character/account. A raw travel row or effect alone is not enough.
+    auto row=CharacterDatabase.Query(
+        "SELECT t.operation_id FROM ip_alt_travel t"
+        " JOIN characters c ON c.guid=t.buyer_guid"
+        " JOIN ip_alt_operation o ON o.operation_id=t.operation_id AND o.buyer_guid=t.buyer_guid AND o.buyer_account=c.account"
+        " JOIN ip_alt_managed_reserved_fence f ON f.operation_id=o.operation_id AND f.buyer_guid=o.buyer_guid AND f.account_id=o.buyer_account AND f.lease_epoch=o.session_epoch"
+        " JOIN ip_alt_managed_effect e ON e.operation_id=o.operation_id AND e.buyer_guid=o.buyer_guid AND e.account_id=o.buyer_account AND e.lease_epoch=f.lease_epoch"
+        " AND e.reserved_revision=f.reserved_revision AND e.effect_revision=f.reserved_revision+1 AND e.claim_token=f.claim_token"
+        " JOIN ip_alt_resolution r ON r.operation_id=o.operation_id AND r.buyer_guid=o.buyer_guid AND r.outcome=1"
+        " AND r.write_sequence=e.effect_revision AND r.write_fence=e.lease_epoch AND r.write_token=e.claim_token"
+        " WHERE c.guid={} AND c.account={} AND c.deleteDate IS NULL AND t.version=1"
+        " AND o.service=0 AND o.charge_copper=500000 AND o.start_stage=o.target_stage AND o.before_travel_operation=0"
+        " AND o.reference_guid<>0 AND o.reference_guid<>o.buyer_guid"
+        " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.operation_id=o.operation_id)",
+        guid,account);
+    if (!row) return;
+    auto const operation=row->Fetch()[0].Get<uint64>();
+    if (!operation || !player->GetSession() || player->GetSession()->GetAccountId()!=account) return;
+    {
+        std::unique_lock<std::shared_mutex> lock(_altTravelLoginLock);
+        _altTravelLoginReceipts.insert_or_assign(guid,AltTravelLoginReceipt{player,account,operation});
+    }
+    player->UpdateObjectVisibility();
+#endif
+}
+
+bool IndividualProgression::MayUnphaseAltFlightMaster(Player* player, Creature const* creature)
+{
+#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 4
+    namespace T=IndividualProgressionAltTravel;
+    if (!player || !creature || !T::AllowedEntry(creature->GetEntry()) ||
+        !player->HasPaidExpansionSnapshotLoad() || !player->GetSession() ||
+        player->GetSession()->IsHeadless() || player->GetSession()->GetSecurity()!=SEC_PLAYER ||
+        player->IsGameMaster() || !isNormalAccount(player) || isGMAccount(player) ||
+        !creature->IsTaxi() || creature->IsHostileTo(player)) return false;
+    auto const guid=player->GetGUID().GetCounter();
+    auto const account=player->GetSession()->GetAccountId();
+    {
+        std::shared_lock<std::shared_mutex> lock(_altTravelLoginLock);
+        auto const it=_altTravelLoginReceipts.find(guid);
+        if (it==_altTravelLoginReceipts.end() || it->second.incarnation!=player ||
+            it->second.account!=account || !it->second.operation) return false;
+    }
+    // Use the same team-specific node lookup as the normal taxi handler.
+    // The caller is ONLY the two existing progression-denial branches.
+    auto const node=sObjectMgr->GetNearestTaxiNode(*creature,player->GetTeamId(true));
+    for (auto const& flight:T::FlightMasters)
+        if (flight.entry==creature->GetEntry() && flight.taxiNode==node)
+            return T::MayUnphase({flight.entry,guid,guid,T::Ownership::Confirmed,true,true,true,true});
+#endif
+    return false;
 }
 
 void IndividualProgression::SetPaidExpansionFlag(Player* player, uint32 index, uint32 value)
