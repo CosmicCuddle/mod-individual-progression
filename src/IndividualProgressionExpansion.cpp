@@ -422,14 +422,16 @@ IndividualProgression::ExpansionReconcileResult IndividualProgression::ApplyVeri
     IndividualProgressionAltPurchase::Snapshot const& observed)
 {
 #if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 2 && \
-    defined(COSMIC_PURCHASE_RECONCILIATION_COMPLETION_API_VERSION) && COSMIC_PURCHASE_RECONCILIATION_COMPLETION_API_VERSION >= 1
+    defined(COSMIC_PURCHASE_RECONCILIATION_COMPLETION_API_VERSION) && COSMIC_PURCHASE_RECONCILIATION_COMPLETION_API_VERSION >= 1 && \
+    defined(COSMIC_ALT_PROGRESSION_WORLD_CALLBACK_API_VERSION) && COSMIC_ALT_PROGRESSION_WORLD_CALLBACK_API_VERSION >= 1
     namespace P = IndividualProgressionAltPurchase;
     using Result = ExpansionReconcileResult;
     // Caller must be on the actual Player owner context, with all writers
     // and conflicting gameplay held, including derived quest/achievement
     // changes. Local lease ownership alone does not establish that fact.
     if (!player || !player->GetSession() || player->GetSession()->GetPlayer()!=player ||
-        player->IsBeingTeleportedFar() || !CanPrepareExpansionReconciliation(player,plan,settlement,observed))
+        !player->GetSession()->IsAltProgressionOwnerCallback(player) ||
+        !CanPrepareExpansionReconciliation(player,plan,settlement,observed))
         return Result::Refused;
     auto const next = ReceiptPolicy::DecodeRaw(observed.expansionRaw,observed.expansionRowPresent);
     if (!next) return Result::Refused;
@@ -474,6 +476,8 @@ IndividualProgression::ExpansionReconcileResult IndividualProgression::ApplyVeri
         // this function has no runtime callers until reviewed.
         player->SetMoney(observed.money);
 
+        if (!player->GetSession() || !player->GetSession()->IsAltProgressionOwnerCallback(player))
+            return Result::BlockedAfterStart;
         auto const actual = CaptureExpansionPurchasePreimage(player);
         if (!actual || actual->guid!=observed.guid || actual->account!=observed.account ||
             actual->money!=observed.money || actual->rewardedMarkers!=observed.rewardedMarkers ||
