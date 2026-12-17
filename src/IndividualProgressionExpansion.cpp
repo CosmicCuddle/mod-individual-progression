@@ -703,6 +703,50 @@ namespace
     }
 }
 
+std::optional<P::Snapshot> IndividualProgression::ReadManagedExpansionPurchaseSnapshot(
+    Player* player,W::ManagedCharacterCoordinator& coordinator,W::DurableCharacterFence const& fence,
+    bool exclusiveWritersAndMoneyHooksVerified)
+{
+    if (!exclusiveWritersAndMoneyHooksVerified || !IsExactManagedExpansionOwner(player,fence) ||
+        !player->GetSession()->MatchesManagedCharacterAttachment(coordinator,fence,player) ||
+        !coordinator.MatchesAttachedFence(fence)) return std::nullopt;
+    auto live=CaptureExpansionPurchasePreimage(player);
+    if (!live) return std::nullopt;
+    // One consistent SELECT on the owner callback with independently held
+    // writers. Do not use a gossip-derived balance or absent row as proof.
+    // This is development schema only and is not a general login query.
+    auto row=CharacterDatabase.Query(
+        "SELECT c.guid,c.account,c.money,"
+        " (SELECT COALESCE(BIT_OR(CAST(1 AS UNSIGNED) << (q.quest-66001)),0)"
+        " FROM character_queststatus_rewarded q WHERE q.guid=c.guid AND q.quest BETWEEN 66001 AND 66018),"
+        " (SELECT COALESCE(BIT_OR(CAST(1 AS UNSIGNED) << (m.stage-1)),0)"
+        " FROM ip_alt_purchased_milestone m WHERE m.buyer_guid=c.guid),"
+        " COALESCE(t.operation_id,0),s.data"
+        " FROM characters c"
+        " JOIN character_settings s ON s.guid=c.guid AND s.source='ip_paid_expansion'"
+        " LEFT JOIN ip_alt_travel t ON t.buyer_guid=c.guid"
+        " WHERE c.guid={} AND c.account={} AND c.deleteDate IS NULL AND {}"
+        " AND BINARY s.source=BINARY 'ip_paid_expansion'"
+        " AND (SELECT COUNT(*) FROM character_settings x WHERE x.guid=c.guid AND x.source='ip_paid_expansion')=1"
+        " AND (t.buyer_guid IS NULL OR (t.version=1 AND t.operation_id>0))"
+        " AND NOT EXISTS (SELECT 1 FROM character_queststatus_rewarded q WHERE q.guid=c.guid"
+        " AND q.quest BETWEEN 66001 AND 66018 AND (q.active IS NULL OR q.active<>1))"
+        " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone m WHERE m.buyer_guid=c.guid AND m.stage NOT BETWEEN 1 AND 7)"
+        " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.buyer_guid=c.guid)",
+        fence.key.guid,fence.key.account,W::ManagedCharacterAdmissionSql::Current(fence));
+    if (!row || row->GetRowCount()!=1) return std::nullopt;
+    auto* f=row->Fetch();
+    for (unsigned i=0;i<7;++i) if (f[i].IsNull()) return std::nullopt;
+    auto rewarded=f[3].Get<uint64>(),purchased=f[4].Get<uint64>();
+    if (rewarded>262143 || purchased>127) return std::nullopt;
+    P::Snapshot snapshot{f[0].Get<uint32>(),f[1].Get<uint32>(),f[2].Get<uint32>(),
+        static_cast<uint32>(rewarded),static_cast<uint32>(purchased),f[5].Get<uint64>(),true,f[6].Get<std::string>()};
+    if (!P::MatchesExpansionPreimage(snapshot,*live) ||
+        !player->GetSession()->MatchesManagedCharacterAttachment(coordinator,fence,player) ||
+        !coordinator.MatchesAttachedFence(fence)) return std::nullopt;
+    return snapshot;
+}
+
 std::optional<P::PreparedExpansion> IndividualProgression::BeginManagedExpansionPurchase(
     Player* player,W::ManagedCharacterCoordinator& coordinator,W::DurableCharacterFence const& fence,
     P::Quote const& shown,P::Quote const& fresh,P::Snapshot const& fencedBefore,uint32 purchaseEpoch,
@@ -711,7 +755,9 @@ std::optional<P::PreparedExpansion> IndividualProgression::BeginManagedExpansion
     if (!exclusiveWritersAndMoneyHooksVerified || !IsExactManagedExpansionOwner(player,fence) ||
         !player->GetSession()->MatchesManagedCharacterAttachment(coordinator,fence,player) ||
         !coordinator.MatchesAttachedFence(fence)) return std::nullopt;
-    auto plan=PrepareExpansionPurchase(player,shown,fresh,fencedBefore,purchaseEpoch);
+    auto durable=ReadManagedExpansionPurchaseSnapshot(player,coordinator,fence,exclusiveWritersAndMoneyHooksVerified);
+    if (!durable || !P::SameSnapshot(*durable,fencedBefore)) return std::nullopt;
+    auto plan=PrepareExpansionPurchase(player,shown,fresh,*durable,purchaseEpoch);
     if (!plan) return std::nullopt;
     auto sql=ExactManagedPlan(fence,*plan);
     if (!sql) return std::nullopt;

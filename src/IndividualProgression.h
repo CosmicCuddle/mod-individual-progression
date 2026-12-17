@@ -626,6 +626,12 @@ public:
     // provides exclusive writer coverage, durable admission, authoritative
     // quote revisions, money-hook compatibility and shutdown recovery.
     // Caller retains only the value plan and fence across world ticks.
+    // Read the exact purchase-owned durable state for an attached owner.
+    // Requires actual writer exclusion; does not establish eligibility.
+    std::optional<IndividualProgressionAltPurchase::Snapshot> ReadManagedExpansionPurchaseSnapshot(
+        Player* player,Acore::CharacterWriteOrdering::ManagedCharacterCoordinator& coordinator,
+        Acore::CharacterWriteOrdering::DurableCharacterFence const& fence,
+        bool exclusiveWritersAndMoneyHooksVerified);
     std::optional<IndividualProgressionAltPurchase::PreparedExpansion> BeginManagedExpansionPurchase(
         Player* player,Acore::CharacterWriteOrdering::ManagedCharacterCoordinator& coordinator,
         Acore::CharacterWriteOrdering::DurableCharacterFence const& fence,

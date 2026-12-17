@@ -65,6 +65,19 @@ int main()
     live={1,42,before.money,before.rewardedMarkers,before.expansionRaw};
     assert(MatchesExpansionDelivery(plan,Outcome::VerifiedNoEffect,live));
     assert(!MatchesExpansionDelivery(plan,Outcome::VerifiedCommit,live));
+    assert(MatchesExpansionPreimage(before,live));
+    auto bad=before;
+    bad.account=43;
+    assert(!MatchesExpansionPreimage(bad,live));
+    bad=before; bad.purchasedMarkers=StageBit(6);
+    assert(!MatchesExpansionPreimage(bad,live));
+    bad=before; bad.expansionRowPresent=false;
+    assert(!MatchesExpansionPreimage(bad,live));
+    bad=before; bad.expansionRaw="0 0 0 0 0 0 0 0 ";
+    auto invalidLive=live; invalidLive.canonicalReceipt=bad.expansionRaw;
+    assert(!MatchesExpansionPreimage(bad,invalidLive));
+    bad=before; ++bad.money;
+    assert(!MatchesExpansionPreimage(bad,live));
     auto row=[](unsigned account,unsigned stage,unsigned id)
     {
         std::string s="1 "+std::to_string(account)+" ";

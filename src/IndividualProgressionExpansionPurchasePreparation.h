@@ -35,6 +35,21 @@ namespace IndividualProgressionAltPurchase
         std::string canonicalReceipt;
     };
 
+    // Validate purchase-owned preimage only. Purchased-marker and travel
+    // values are carried forward, not used to certify a reference's history.
+    inline bool MatchesExpansionPreimage(Snapshot const& durable, LiveExpansionPreimage const& live)
+    {
+        constexpr std::uint32_t validMarkers=(std::uint32_t(1)<<18)-1;
+        return durable.guid && durable.account && durable.guid==live.guid &&
+            durable.account==live.account && durable.money==live.money &&
+            !(durable.rewardedMarkers&~validMarkers) &&
+            !(durable.purchasedMarkers&~durable.rewardedMarkers) &&
+            !(durable.purchasedMarkers&~std::uint32_t(127)) &&
+            durable.rewardedMarkers==live.rewardedMarkers &&
+            durable.expansionRowPresent && durable.expansionRaw==live.canonicalReceipt &&
+            bool(IndividualProgressionReceiptPolicy::DecodeRaw(durable.expansionRaw,true));
+    }
+
     struct PreparedExpansion
     {
         Quote quote;
@@ -57,10 +72,7 @@ namespace IndividualProgressionAltPurchase
         if (eligibility != E::PurchaseResult::Success ||
             !SameQuote(shown,fresh) ||
             (fresh.service != Service::Tbc && fresh.service != Service::Wrath) ||
-            !purchaseEpoch || live.guid != durable.guid ||
-            live.account != durable.account || live.money != durable.money ||
-            live.rewardedMarkers != durable.rewardedMarkers ||
-            !durable.expansionRowPresent || live.canonicalReceipt != durable.expansionRaw)
+            !purchaseEpoch || !MatchesExpansionPreimage(durable,live))
             return std::nullopt;
         auto after = ExpectedAfter(fresh,durable,purchaseEpoch);
         if (!after) return std::nullopt;
