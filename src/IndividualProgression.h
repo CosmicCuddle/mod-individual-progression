@@ -21,7 +21,15 @@
 #include "IndividualProgressionReceiptPolicy.h"
 #include "IndividualProgressionExpansionPurchasePreparation.h"
 
-namespace Acore::CharacterWriteOrdering { class SessionLeases; }
+namespace Acore::CharacterWriteOrdering
+{
+    class SessionLeases;
+    class ManagedCharacterCoordinator;
+    struct DurableCharacterFence;
+}
+#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 4 && __has_include("ManagedCharacterCoordinator.h")
+#define COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION 1
+#endif
 
 // Lets dependent modules (e.g. Character Services) detect the paid expansion
 // API at compile time and keep building against an IP without it.
@@ -613,6 +621,30 @@ public:
         IndividualProgressionAltPurchase::PreparedExpansion const& plan,
         IndividualProgressionAltPurchase::ExpansionSettlement const& settlement,
         IndividualProgressionAltPurchase::Snapshot const& observed);
+#ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
+    // Candidate owner-context bridge. No live caller until the worldserver
+    // provides exclusive writer coverage, durable admission, authoritative
+    // quote revisions, money-hook compatibility and shutdown recovery.
+    // Caller retains only the value plan and fence across world ticks.
+    std::optional<IndividualProgressionAltPurchase::PreparedExpansion> BeginManagedExpansionPurchase(
+        Player* player,Acore::CharacterWriteOrdering::ManagedCharacterCoordinator& coordinator,
+        Acore::CharacterWriteOrdering::DurableCharacterFence const& fence,
+        IndividualProgressionAltPurchase::Quote const& shown,
+        IndividualProgressionAltPurchase::Quote const& fresh,
+        IndividualProgressionAltPurchase::Snapshot const& fencedBefore,uint32 purchaseEpoch,
+        bool exclusiveWritersAndMoneyHooksVerified);
+    bool DecideManagedExpansionPurchase(Player* player,
+        Acore::CharacterWriteOrdering::ManagedCharacterCoordinator& coordinator,
+        Acore::CharacterWriteOrdering::DurableCharacterFence const& fence,
+        IndividualProgressionAltPurchase::PreparedExpansion const& plan,
+        IndividualProgressionAltPurchase::Quote const& fresh,
+        bool exclusiveWritersAndMoneyHooksVerified);
+    bool ReconcileManagedExpansionPurchase(Player* player,
+        Acore::CharacterWriteOrdering::ManagedCharacterCoordinator& coordinator,
+        Acore::CharacterWriteOrdering::DurableCharacterFence const& fence,
+        IndividualProgressionAltPurchase::PreparedExpansion const& plan,
+        bool exclusiveWritersAndMoneyHooksVerified);
+#endif
     uint8 GetMaxServiceGrantableStage(Player* player);
     // Account maximum for unlock checks: identical to GetAccountProgression
     // when the feature is OFF; an unpaid stage 13 counts as 12 when ON.
