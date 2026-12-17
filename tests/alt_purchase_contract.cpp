@@ -45,7 +45,7 @@ int main()
     namespace O=IndividualProgressionAltObservation;
     // Final result delivery checks the exact already reconciled Player.
     Quote expansion{101,1,42,9,Service::Tbc,7,7,0,0,0,4,5,25000000};
-    Snapshot before{1,42,30000000,StageBit(7),0,0,true,"0 0 0 0 0 0 0 0 "};
+    Snapshot before{1,42,30000000,StageBit(7),0,0,true,"0 0 0 1 0 0 0 0 "};
     auto after=ExpectedAfter(expansion,before,123);
     assert(after);
     PreparedExpansion plan{expansion,before,*after,123};
