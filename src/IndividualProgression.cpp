@@ -1349,50 +1349,19 @@ bool IndividualProgression::checkCustomKillProgression(Player* killer, Creature*
 
 namespace
 {
-    // Candidate event evidence, not a verified reference ceiling. Only the
-    // existing default boss kill route calls this; login grants, ForceUpdate,
-    // achievement backfill, purchased markers and generic quest grants do not.
-    // The regular settings serializer persists these observations with the
-    // character save. A separate authoritative reader/settlement is required
-    // before ANY of them can be trusted for reference or purchase eligibility.
+    // Observations, not verified reference eligibility. The Core recorder
+    // owns the reserved settings format and preserves malformed rows.
     void RecordAltObservedBossMilestone(Player* player, Creature* killed, ProgressionState stage)
     {
-#if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 4
-        if (!player || !killed || !player->GetSession() || !player->IsInWorld() ||
-            !player->HasPaidExpansionSnapshotLoad() ||
+#if defined(COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION) && COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION >= 1
+        if (!player || !killed || !player->IsInWorld() ||
             !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable", false) ||
-            !sWorld->getBoolConfig(CONFIG_PLAYER_SETTINGS_ENABLED) ||
-            player->GetSession()->GetSecurity()!=SEC_PLAYER || player->IsGameMaster() ||
             !sIndividualProgression->isNormalAccount(player) ||
             player->GetMap()!=killed->GetMap() ||
             stage<PROGRESSION_MOLTEN_CORE || stage>PROGRESSION_WOTLK_TIER_5 ||
-            !sIndividualProgression->IsAutomaticGrantAllowed(player,static_cast<uint8>(stage)) ||
-            !player->GetQuestRewardStatus(66000+static_cast<uint32>(stage)))
+            !sIndividualProgression->IsAutomaticGrantAllowed(player,static_cast<uint8>(stage)))
             return;
-
-        // Distinct from paid receipts and purchased provenance. Slots 0/1
-        // identify format/account; slots 2..19 identify observed boss entries
-        // for stages 1..18. Never reinterpret existing values as a new event,
-        // overwrite a conflicting observation, or transfer across accounts.
-        static std::string const source="ip_alt_observed_boss";
-        auto const account=player->GetSession()->GetAccountId();
-        if (!account) return;
-        auto const version=player->GetPlayerSetting(source,0).value;
-        auto const owner=player->GetPlayerSetting(source,1).value;
-        auto const slot=1u+static_cast<uint32>(stage);
-        auto const existing=player->GetPlayerSetting(source,slot).value;
-        if (version==0 && owner==0 && existing==0)
-        {
-            // Do not commission over partial data in a different stage slot.
-            for (uint32 i=2;i<=19;++i)
-                if (player->GetPlayerSetting(source,i).value) return;
-            player->UpdatePlayerSetting(source,0,1);
-            player->UpdatePlayerSetting(source,1,account);
-        }
-        else if (version!=1 || owner!=account)
-            return;
-        if (!existing)
-            player->UpdatePlayerSetting(source,slot,killed->GetEntry());
+        (void)player->RecordAltProgressionObservation(false,static_cast<uint8>(stage),killed->GetEntry());
 #endif
     }
 }

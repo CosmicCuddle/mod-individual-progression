@@ -743,15 +743,45 @@ public:
         case BANG_A_GONG:
         case SIMPLY_BANG_A_GONG:
             if (!sIndividualProgression->disableDefaultProgression)
-                 sIndividualProgression->UpdateProgressionState(player, PROGRESSION_PRE_AQ);
+            {
+                sIndividualProgression->UpdateProgressionState(player, PROGRESSION_PRE_AQ);
+#if defined(COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION) && COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION >= 1
+                // Record only this actual reward callback, not the hidden
+                // stage marker or a generic/forced progression grant.
+                if (player->GetQuestRewardStatus(quest->GetQuestId()) &&
+                    (!sIndividualProgression->progressionLimit || sIndividualProgression->progressionLimit>=PROGRESSION_PRE_AQ) &&
+                    sIndividualProgression->IsAutomaticGrantAllowed(player,PROGRESSION_PRE_AQ))
+                    (void)player->RecordAltProgressionObservation(true,PROGRESSION_PRE_AQ,quest->GetQuestId());
+#endif
+            }
             break;
         case CHAOS_AND_DESTRUCTION:
             if (!sIndividualProgression->disableDefaultProgression)
-                 sIndividualProgression->UpdateProgressionState(player, PROGRESSION_AQ_WAR);
+            {
+                sIndividualProgression->UpdateProgressionState(player, PROGRESSION_AQ_WAR);
+#if defined(COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION) && COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION >= 1
+                // Record only this actual reward callback, not the hidden
+                // stage marker or a generic/forced progression grant.
+                if (player->GetQuestRewardStatus(quest->GetQuestId()) &&
+                    (!sIndividualProgression->progressionLimit || sIndividualProgression->progressionLimit>=PROGRESSION_AQ_WAR) &&
+                    sIndividualProgression->IsAutomaticGrantAllowed(player,PROGRESSION_AQ_WAR))
+                    (void)player->RecordAltProgressionObservation(true,PROGRESSION_AQ_WAR,quest->GetQuestId());
+#endif
+            }
             break;
         case INTO_THE_BREACH:
             if (!sIndividualProgression->disableDefaultProgression)
-                 sIndividualProgression->UpdateProgressionState(player, PROGRESSION_PRE_TBC);
+            {
+                sIndividualProgression->UpdateProgressionState(player, PROGRESSION_PRE_TBC);
+#if defined(COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION) && COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION >= 1
+                // Record only this actual reward callback, not the hidden
+                // stage marker or a generic/forced progression grant.
+                if (player->GetQuestRewardStatus(quest->GetQuestId()) &&
+                    (!sIndividualProgression->progressionLimit || sIndividualProgression->progressionLimit>=PROGRESSION_PRE_TBC) &&
+                    sIndividualProgression->IsAutomaticGrantAllowed(player,PROGRESSION_PRE_TBC))
+                    (void)player->RecordAltProgressionObservation(true,PROGRESSION_PRE_TBC,quest->GetQuestId());
+#endif
+            }
             break;
         case QUEST_MORROWGRAIN:
         case QUEST_TROLL_NECKLACE:
