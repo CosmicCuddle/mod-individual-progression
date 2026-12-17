@@ -108,7 +108,7 @@ namespace IndividualProgressionExclusiveExpansion
     // numeric components, encoded as 16 bytes, never a client string.
     inline std::string TokenSql(Plan const& p)
     {
-        return StringFormat("UNHEX(CONCAT(LPAD(HEX({}),16,'0'),LPAD(HEX({}),16,'0'))",
+        return StringFormat("UNHEX(CONCAT(LPAD(HEX({}),16,'0'),LPAD(HEX({}),16,'0')))",
             p.quote.sessionEpoch,p.quote.operationId);
     }
 
