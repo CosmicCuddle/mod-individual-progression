@@ -102,8 +102,9 @@ namespace IndividualProgressionExclusiveExpansion
         return OwnerWithoutManagedLease(p)+" AND "+D::ReservationPredicate(q,p.before,p.purchaseEpoch)+
             " AND "+ExactSnapshot(p.after)+
             StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_reserved_fence WHERE operation_id={})"
-                " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect WHERE operation_id={})",
-                q.operationId,q.operationId)+" AND "+D::ExactNewProvenance(q)+NewMarkersClear(p)+
+                " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect WHERE operation_id={})"
+                " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel WHERE operation_id={})",
+                q.operationId,q.operationId,q.operationId)+" AND "+D::ExactNewProvenance(q)+NewMarkersClear(p)+
             (includeAssertionCheck?StringFormat(" AND (SELECT COUNT(*) FROM ip_alt_managed_assertion"
                 " WHERE operation_id={} AND phase IN (60,61,63,64) AND ok=1)=4",q.operationId):"");
     }
