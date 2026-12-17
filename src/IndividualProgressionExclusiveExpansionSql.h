@@ -306,6 +306,55 @@ namespace IndividualProgressionExclusiveExpansion
             ? row->Fetch()[0].Get<uint64>() : 0;
     }
 
+    // E1: valid purchased stage 7 can qualify THIS character for TBC.
+    // Not a natural-earned reference ceiling. Verify historical settlement,
+    // exact tariff and purchased milestone ownership; current money and
+    // selected reference may legitimately change after the purchase.
+    inline bool HasSettledPurchasedVanillaFinal(uint32 guid,uint32 account)
+    {
+        if (!guid || !account) return false;
+        auto schema=CharacterDatabase.Query(
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()"
+            " AND TABLE_TYPE='BASE TABLE' AND ENGINE='InnoDB' AND BINARY TABLE_NAME IN ("
+            "'ip_alt_operation','ip_alt_purchased_milestone','ip_alt_resolution','ip_alt_managed_assertion',"
+            "'ip_alt_managed_reserved_fence','ip_alt_managed_effect','ip_alt_managed_cancel','ip_alt_active_operation')");
+        if (!schema || schema->GetRowCount()!=1 || schema->Fetch()[0].IsNull() ||
+            schema->Fetch()[0].Get<uint64>()!=8) return false;
+        auto row=CharacterDatabase.Query(
+            "SELECT o.operation_id,o.buyer_guid,o.buyer_account,o.session_epoch,"
+            "o.service,o.start_stage,o.target_stage,o.ceiling_stage,o.reference_guid,"
+            "o.reference_revision,o.state_revision,o.policy_revision,o.charge_copper"
+            " FROM ip_alt_purchased_milestone m"
+            " JOIN ip_alt_operation o ON o.operation_id=m.operation_id AND o.buyer_guid=m.buyer_guid"
+            " JOIN characters c ON c.guid=o.buyer_guid AND c.account=o.buyer_account"
+            " JOIN ip_alt_resolution r ON r.operation_id=o.operation_id AND r.buyer_guid=o.buyer_guid AND r.outcome=1"
+            " WHERE m.stage=7 AND c.guid={} AND c.account={} AND c.deleteDate IS NULL"
+            " AND o.service IN (1,2) AND o.target_stage=7 AND o.start_stage<7"
+            " AND EXISTS (SELECT 1 FROM character_queststatus_rewarded q WHERE q.guid=c.guid AND q.quest=66007 AND q.active=1)"
+            " AND r.write_sequence=o.state_revision AND r.write_fence=o.session_epoch"
+            " AND r.write_token=UNHEX(CONCAT(LPAD(HEX(o.session_epoch),16,'0'),LPAD(HEX(o.operation_id),16,'0')))"
+            " AND (SELECT COUNT(*) FROM ip_alt_managed_assertion a WHERE a.operation_id=o.operation_id"
+            " AND a.phase IN (60,61,62,63,64,65) AND a.ok=1)=6"
+            " AND (SELECT COUNT(*) FROM ip_alt_purchased_milestone p WHERE p.operation_id=o.operation_id)=o.target_stage-o.start_stage"
+            " AND (SELECT COUNT(*) FROM ip_alt_purchased_milestone p WHERE p.operation_id=o.operation_id"
+            " AND p.buyer_guid=o.buyer_guid AND p.stage>o.start_stage AND p.stage<=o.target_stage)=o.target_stage-o.start_stage"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.buyer_guid=c.guid)"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_reserved_fence f WHERE f.operation_id=o.operation_id)"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect e WHERE e.operation_id=o.operation_id)"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel x WHERE x.operation_id=o.operation_id)",
+            guid,account);
+        if (!row || row->GetRowCount()!=1) return false;
+        auto* f=row->Fetch();
+        for (unsigned i=0;i<13;++i) if (f[i].IsNull()) return false;
+        P::Quote q{f[0].Get<uint64>(),f[1].Get<uint32>(),f[2].Get<uint32>(),
+            f[3].Get<uint64>(),static_cast<P::Service>(f[4].Get<uint8>()),
+            f[5].Get<uint8>(),f[6].Get<uint8>(),f[7].Get<uint8>(),
+            f[8].Get<uint32>(),f[9].Get<uint64>(),f[10].Get<uint64>(),
+            f[11].Get<uint64>(),f[12].Get<uint32>()};
+        return q.buyerGuid==guid && q.account==account && Vanilla(q.service) &&
+            q.target==7 && P::ValidPriceAndShape(q);
+    }
+
     // Only Busy or PreconditionRejected is a pre-submission refusal.
     // Uncertain retains the caller's quarantine; no retry/refund/fallback.
     inline Result Submit(Plan const& p)
