@@ -20,6 +20,7 @@
 #ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
 #include "IndividualProgressionManagedPurchaseSql.h"
 #include "IndividualProgressionExclusiveExpansionSql.h"
+#include "CharacterPurchaseAdmissionGuard.h"
 #include "ObjectAccessor.h"
 #include "WorldSessionMgr.h"
 #include "ScriptDefines/WorldScript.h"
@@ -247,9 +248,9 @@ IndividualProgression::ReadAltObservationReports(Player* buyer)
         " AND j.ok=1 AND j.quest_observation IS NOT NULL ORDER BY j.epoch DESC,j.prior_revision DESC LIMIT 1),"
         " HEX(b.data),HEX(q.data),"
         " (SELECT BIT_OR(CAST(1 AS UNSIGNED) << (r.quest-66001)) FROM character_queststatus_rewarded r"
-        " WHERE r.guid=c.guid AND r.quest BETWEEN 66001 AND 66018),"
+        " WHERE r.guid=c.guid AND r.active=1 AND r.quest BETWEEN 66001 AND 66018),"
         " (SELECT BIT_OR(CASE r.quest WHEN 8743 THEN 1 WHEN 108743 THEN 2 WHEN 108744 THEN 4 WHEN 10259 THEN 8 END)"
-        " FROM character_queststatus_rewarded r WHERE r.guid=c.guid AND r.quest IN (8743,108743,108744,10259))"
+        " FROM character_queststatus_rewarded r WHERE r.guid=c.guid AND r.active=1 AND r.quest IN (8743,108743,108744,10259))"
         " FROM characters c LEFT JOIN character_settings b ON b.guid=c.guid AND b.source='ip_alt_observed_boss'"
         " LEFT JOIN character_settings q ON q.guid=c.guid AND q.source='ip_alt_observed_quest'"
         " WHERE c.account={} AND c.deleteDate IS NULL ORDER BY c.guid",account);
@@ -261,6 +262,11 @@ IndividualProgression::ReadAltObservationReports(Player* buyer)
         auto* f=rows->Fetch();
         auto guid=f[0].Get<uint32>();
         if (guid==own) { buyerFound=true; continue; }
+#ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
+        // A pending payment can temporarily expose a durable postimage.
+        // Do not report it as an established milestone candidate.
+        if (!Acore::CharacterWriteOrdering::MayLoadWithoutPendingPurchase(guid,true)) continue;
+#endif
         auto boss=f[3].IsNull()?std::string():f[3].Get<std::string>();
         auto quest=f[5].IsNull()?std::string():f[5].Get<std::string>();
         auto exact=[&](unsigned journal,unsigned raw)
