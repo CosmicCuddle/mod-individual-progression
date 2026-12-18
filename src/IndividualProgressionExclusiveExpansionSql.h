@@ -141,13 +141,15 @@ namespace IndividualProgressionExclusiveExpansion
                 " WHERE operation_id={} AND phase IN (60,61,63,64) AND ok=1)=4",q.operationId):"");
     }
 
-    inline CharacterDatabaseTransaction Build(Plan const& p)
+    inline std::string OfflineOwner(Plan const& p);
+
+    inline CharacterDatabaseTransaction Build(Plan const& p,bool offlineOnly=false)
     {
         Require(p);
         auto const& q=p.quote;
         auto tx=CharacterDatabase.BeginTransaction();
         // Evaluate Fresh before inserting our own assertion row.
-        D::AssertInTransaction(tx,q.operationId,60,Fresh(p,false));
+        D::AssertInTransaction(tx,q.operationId,60,Fresh(p,false)+(offlineOnly?OfflineOwner(p):""));
         tx->Append(StringFormat("INSERT INTO ip_alt_operation(operation_id,buyer_guid,buyer_account,"
             "session_epoch,service,start_stage,target_stage,ceiling_stage,reference_guid,reference_revision,"
             "state_revision,policy_revision,charge_copper,before_money,before_rewarded_mask,before_purchased_mask,"
@@ -229,12 +231,11 @@ namespace IndividualProgressionExclusiveExpansion
             p.quote.buyerGuid,p.quote.account);
     }
 
-    inline CharacterDatabaseTransaction Settlement(Plan const& p,bool ownerReconciled,bool offlineOnly=false)
+    inline void AppendSettlement(CharacterDatabaseTransaction const& tx,Plan const& p,bool ownerReconciled,bool offlineOnly)
     {
         Require(p);
-        if (!ownerReconciled) throw std::invalid_argument("owner reconciliation required");
+        if (!tx || !ownerReconciled) throw std::invalid_argument("owner reconciliation required");
         auto const& q=p.quote;
-        auto tx=CharacterDatabase.BeginTransaction();
         D::AssertInTransaction(tx,q.operationId,65,Effect(p,false)+(offlineOnly?OfflineOwner(p):""));
         tx->Append(StringFormat("INSERT INTO ip_alt_resolution(operation_id,buyer_guid,outcome,write_sequence,write_fence,write_token)"
             " VALUES ({},{},1,{},{},{})",q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p)));
@@ -242,6 +243,12 @@ namespace IndividualProgressionExclusiveExpansion
             q.buyerGuid,q.operationId));
         D::AssertInTransaction(tx,q.operationId,62,"ROW_COUNT()=1 AND "+
             ExactSnapshot(p.after)+(offlineOnly?OfflineOwner(p):""));
+    }
+
+    inline CharacterDatabaseTransaction Settlement(Plan const& p,bool ownerReconciled,bool offlineOnly=false)
+    {
+        auto tx=CharacterDatabase.BeginTransaction();
+        AppendSettlement(tx,p,ownerReconciled,offlineOnly);
         return tx;
     }
 
@@ -468,6 +475,21 @@ namespace IndividualProgressionExclusiveExpansion
     {
         auto proof=ReadLegacyAuthorization(guid,account);
         return proof && (proof->earnedFinalMask & (wrath?2u:1u));
+    }
+
+    // Optional offline delivery candidate: a fully detached buyer, saved
+    // preimage, and admission/writer exclusion are mandatory external
+    // obligations. Neither online=0 nor a boolean proves these conditions.
+    // No live call sites; no change to the approved NPC experience.
+    // Debit, effects AND settlement commit together; no intermediate
+    // committed active slot or stale Player postimage to reconcile.
+    inline Result SubmitAndSettleOffline(Plan const& p,bool detachedAndFenced)
+    {
+        if (!detachedAndFenced || !Valid(p)) return Result::PreconditionRejected;
+        auto tx=Build(p,true);
+        AppendSettlement(tx,p,true,true);
+        return CharacterDatabase.TryExclusiveIdleTransactionOnce(
+            Fresh(p)+OfflineOwner(p),tx,Settled(p)+OfflineOwner(p));
     }
 
     // Only Busy or PreconditionRejected is a pre-submission refusal.
