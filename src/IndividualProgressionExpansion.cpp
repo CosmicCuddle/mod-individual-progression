@@ -973,7 +973,11 @@ class IndividualProgression_PaidExpansionPlayerScript : public PlayerScript
 public:
     IndividualProgression_PaidExpansionPlayerScript() : PlayerScript("IndividualProgression_PaidExpansion",
         { PLAYERHOOK_ON_SEND_INITIAL_PACKETS_BEFORE_ADD_TO_MAP, PLAYERHOOK_ON_LOGIN,
-          PLAYERHOOK_ON_BEFORE_QUEST_COMPLETE, PLAYERHOOK_ON_PLAYER_QUEST_ACCEPT }) { }
+          PLAYERHOOK_ON_BEFORE_QUEST_COMPLETE, PLAYERHOOK_ON_PLAYER_QUEST_ACCEPT
+#if defined(COSMIC_PLAYER_PRE_QUEST_REWARD_API_VERSION) && COSMIC_PLAYER_PRE_QUEST_REWARD_API_VERSION >= 1
+          , PLAYERHOOK_ON_CAN_REWARD_QUEST
+#endif
+        }) { }
 
     // Defence in depth: Core's CompleteQuest invokes this veto BEFORE setting
     // quest COMPLETE. Conditions.ScriptName is not evaluated by our pinned
@@ -1006,6 +1010,25 @@ public:
                 "|cffffff00Purchase The Burning Crusade from Chronomancer Vezrath before completing Into the Breach.|r");
         return false;
     }
+
+#if defined(COSMIC_PLAYER_PRE_QUEST_REWARD_API_VERSION) && COSMIC_PLAYER_PRE_QUEST_REWARD_API_VERSION >= 1
+    // Covers direct RewardQuest calls, not merely client choose-reward
+    // packets. Do not consume a nonrepeatable quest if its progression
+    // cannot be awarded. Preserve normal COMPLETE status and objectives.
+    bool OnPlayerCanRewardQuest(Player* player, Quest const* quest, bool notify) override
+    {
+        if (!player || !quest || quest->GetQuestId()!=INTO_THE_BREACH)
+            return true;
+        bool const hold=sIndividualProgression->MustHoldPaidTbcQuestReward(player);
+        if (!hold && !MustRefuseUnpaidTbcQuest(player))
+            return true;
+        if (notify && player->GetSession())
+            ChatHandler(player->GetSession()).PSendSysMessage(hold
+                ? "|cffffff00Into the Breach cannot be rewarded while default progression is disabled. Your quest and TBC purchase are preserved.|r"
+                : "|cffffff00Purchase The Burning Crusade from Chronomancer Vezrath before claiming Into the Breach.|r");
+        return false;
+    }
+#endif
 
     // Core 8daffdabe has no pre-take quest veto. Undo only the attempted
     // 10259 accept on unpaid normal accounts immediately after Core AddQuest.
