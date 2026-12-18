@@ -94,3 +94,25 @@ CREATE TABLE ip_alt_purchased_milestone (
         REFERENCES ip_alt_operation(buyer_guid,operation_id),
     CHECK (stage BETWEEN 1 AND 7)
 ) ENGINE=InnoDB;
+
+-- Explicit owner-approved legacy baseline. No automatic population.
+-- This is NOT current IP progression or a purchase entitlement.
+-- ceiling is independently reviewed reference eligibility; earned_final_mask
+-- is separate proof of actual final boss completion (1=Vanilla, 2=TBC).
+-- Reference approval alone never implies either earned final milestone.
+CREATE TABLE ip_alt_legacy_authorization (
+    character_guid INT UNSIGNED PRIMARY KEY,
+    account_id INT UNSIGNED NOT NULL,
+    ceiling TINYINT UNSIGNED NOT NULL,
+    earned_final_mask TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    audit_reference VARBINARY(128) NOT NULL,
+    revision BIGINT UNSIGNED NOT NULL,
+    approved_at BIGINT UNSIGNED NOT NULL,
+    revoked TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    CHECK (character_guid > 0 AND account_id > 0),
+    CHECK (ceiling BETWEEN 1 AND 18 AND earned_final_mask BETWEEN 0 AND 3),
+    CHECK ((earned_final_mask & 1) = 0 OR ceiling >= 7),
+    CHECK ((earned_final_mask & 2) = 0 OR ceiling >= 13),
+    CHECK (OCTET_LENGTH(audit_reference) BETWEEN 1 AND 128),
+    CHECK (revision > 0 AND approved_at > 0 AND revoked IN (0,1))
+) ENGINE=InnoDB;
