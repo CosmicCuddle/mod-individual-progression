@@ -576,7 +576,9 @@ public:
     bool IsProfessionRankAboveCap(Player* player, uint32 spellId);
     void CapProfessionSkills(Player* player);
     void CapProfessionAchievements(Player* player);
-    void checkKillProgression(Player* player, Creature* killed);
+    // Credit and actual killing actor are distinct in a group. A caller
+    // without the actual actor may advance IP, but may not record evidence.
+    void checkKillProgression(Player* player, Creature* killed, Player* actualKiller=nullptr);
     bool checkCustomKillProgression(Player* killer, Creature* killed);
 	void UpdateAccountReputation(uint32 factionId, uint32 accountId, Player* player);
     void CleanUpVanillaPvpTitles(Player* player);

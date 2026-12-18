@@ -1054,14 +1054,14 @@ public:
                     if (killer->IsAtLootRewardDistance(member))
                     {
                         if (!sIndividualProgression->hasCustomProgressionValue(entry))
-                            sIndividualProgression->checkKillProgression(member, killed);
+                            sIndividualProgression->checkKillProgression(member, killed, killer);
                     }
                 }
             }
             else // no group
             {
                 if (!sIndividualProgression->hasCustomProgressionValue(entry))
-                    sIndividualProgression->checkKillProgression(killer, killed);
+                    sIndividualProgression->checkKillProgression(killer, killed, killer);
             }
         }
     }

@@ -1352,10 +1352,15 @@ namespace
 {
     // Observations, not verified reference eligibility. The Core recorder
     // owns the reserved settings format and preserves malformed rows.
-    void RecordAltObservedBossMilestone(Player* player, Creature* killed, ProgressionState stage)
+    void RecordAltObservedBossMilestone(Player* player, Creature* killed, ProgressionState stage, Player* actualKiller)
     {
 #if defined(COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION) && COSMIC_ALT_OBSERVATION_SETTINGS_API_VERSION >= 1
-        if (!player || !killed || !player->IsInWorld() ||
+        if (!player || !killed || !actualKiller || !player->IsInWorld() ||
+            !actualKiller->IsInWorld() || actualKiller->GetMap()!=killed->GetMap() ||
+            !actualKiller->GetSession() || actualKiller->GetSession()->IsHeadless() ||
+            actualKiller->GetSession()->GetSecurity()!=SEC_PLAYER || actualKiller->IsGameMaster() ||
+            sIndividualProgression->isGMAccount(actualKiller) || !sIndividualProgression->isNormalAccount(actualKiller) ||
+            sIndividualProgression->disableDefaultProgression ||
             !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable", false) ||
             !player->GetSession() || player->GetSession()->IsHeadless() ||
             player->GetSession()->GetSecurity()!=SEC_PLAYER || player->IsGameMaster() ||
@@ -1369,7 +1374,7 @@ namespace
     }
 }
 
-void IndividualProgression::checkKillProgression(Player* killer, Creature* killed)
+void IndividualProgression::checkKillProgression(Player* killer, Creature* killed, Player* actualKiller)
 {
     if (!enabled)
         return;
@@ -1416,7 +1421,7 @@ void IndividualProgression::checkKillProgression(Player* killer, Creature* kille
         if (!progressionLimit || (progressionLimit >= prog))
         {
             UpdateProgressionState(killer, prog);
-            RecordAltObservedBossMilestone(killer,killed,prog);
+            RecordAltObservedBossMilestone(killer,killed,prog,actualKiller);
         }
 
         if (entry == KELTHUZAD_40)
