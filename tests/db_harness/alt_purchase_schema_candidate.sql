@@ -116,3 +116,19 @@ CREATE TABLE ip_alt_legacy_authorization (
     CHECK (OCTET_LENGTH(audit_reference) BETWEEN 1 AND 128),
     CHECK (revision > 0 AND approved_at > 0 AND revoked IN (0,1))
 ) ENGINE=InnoDB;
+
+-- Fresh observed events saved with the normal character transaction.
+-- Diagnostic evidence ONLY: do not use these rows as earned authority until
+-- event origin, GM intervention and lifecycle verification are reviewed.
+-- No import from existing hidden markers or v1 observation settings.
+CREATE TABLE ip_alt_event_observation (
+    character_guid INT UNSIGNED NOT NULL,
+    account_id INT UNSIGNED NOT NULL,
+    stage TINYINT UNSIGNED NOT NULL,
+    event_kind TINYINT UNSIGNED NOT NULL,
+    event_id INT UNSIGNED NOT NULL,
+    observed_at BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (character_guid,account_id,stage,event_kind,event_id),
+    CHECK (character_guid>0 AND account_id>0 AND stage BETWEEN 1 AND 18),
+    CHECK (event_kind IN (0,1) AND event_id>0 AND observed_at>0)
+) ENGINE=InnoDB;
