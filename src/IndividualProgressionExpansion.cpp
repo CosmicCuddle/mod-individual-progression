@@ -20,7 +20,6 @@
 #ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
 #include "IndividualProgressionManagedPurchaseSql.h"
 #include "IndividualProgressionExclusiveExpansionSql.h"
-#include "CharacterPurchaseAdmissionGuard.h"
 #include "ObjectAccessor.h"
 #include "WorldSessionMgr.h"
 #include "ScriptDefines/WorldScript.h"
@@ -253,7 +252,15 @@ IndividualProgression::ReadAltObservationReports(Player* buyer)
         " FROM character_queststatus_rewarded r WHERE r.guid=c.guid AND r.active=1 AND r.quest IN (8743,108743,108744,10259))"
         " FROM characters c LEFT JOIN character_settings b ON b.guid=c.guid AND b.source='ip_alt_observed_boss'"
         " LEFT JOIN character_settings q ON q.guid=c.guid AND q.source='ip_alt_observed_quest'"
-        " WHERE c.account={} AND c.deleteDate IS NULL ORDER BY c.guid",account);
+        " WHERE c.account={} AND c.deleteDate IS NULL"
+#ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
+        " AND (c.guid={} OR NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.buyer_guid=c.guid))"
+#endif
+        " ORDER BY c.guid",account
+#ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
+        ,own
+#endif
+        );
     if (!rows) return std::nullopt;
     std::vector<AltObservationReport> result;
     bool buyerFound=false;
@@ -262,11 +269,6 @@ IndividualProgression::ReadAltObservationReports(Player* buyer)
         auto* f=rows->Fetch();
         auto guid=f[0].Get<uint32>();
         if (guid==own) { buyerFound=true; continue; }
-#ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
-        // A pending payment can temporarily expose a durable postimage.
-        // Do not report it as an established milestone candidate.
-        if (!Acore::CharacterWriteOrdering::MayLoadWithoutPendingPurchase(guid,true)) continue;
-#endif
         auto boss=f[3].IsNull()?std::string():f[3].Get<std::string>();
         auto quest=f[5].IsNull()?std::string():f[5].Get<std::string>();
         auto exact=[&](unsigned journal,unsigned raw)
