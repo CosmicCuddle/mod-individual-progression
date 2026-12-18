@@ -534,16 +534,20 @@ PurchaseResult IndividualProgression::CanPurchaseExpansion(Player* player, uint8
     auto const result=CheckPurchase(facts, eraValue, player->HasEnoughMoney(costCopper), entryAvailable);
 #ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
     // New Alt Progression mode requires provenance, not a raw marker.
-    // E1 is an exception for the buyer's own settled purchased stage 7,
-    // never an earned reference ceiling. Natural/legacy authorization
-    // remains unavailable until its independent evidence path is approved.
+    // E1 permits the buyer's own settled purchased stage 7 for TBC only.
+    // Explicitly audited historical final kills are a separate path.
+    // Mere approval as a reference is NOT evidence of either final kill.
     if (result==PurchaseResult::Success &&
         sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
     {
-        if (!player->HasPaidExpansionSnapshotLoad() || !player->GetSession() ||
-            static_cast<Era>(eraValue)!=Era::Tbc ||
-            !IndividualProgressionExclusiveExpansion::HasSettledPurchasedVanillaFinal(
-                player->GetGUID().GetCounter(),player->GetSession()->GetAccountId()))
+        namespace X=IndividualProgressionExclusiveExpansion;
+        if (!player->HasPaidExpansionSnapshotLoad() || !player->GetSession())
+            return PurchaseResult::EntryUnavailable;
+        auto const guid=player->GetGUID().GetCounter();
+        auto const account=player->GetSession()->GetAccountId();
+        bool const wrath=static_cast<Era>(eraValue)==Era::Wrath;
+        if (!(!wrath && X::HasSettledPurchasedVanillaFinal(guid,account)) &&
+            !X::HasAuthorizedLegacyFinal(guid,account,wrath))
             return PurchaseResult::EntryUnavailable;
     }
 #endif
