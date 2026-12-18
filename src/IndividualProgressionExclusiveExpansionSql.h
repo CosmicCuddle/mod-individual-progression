@@ -145,20 +145,21 @@ namespace IndividualProgressionExclusiveExpansion
 
     // Phase 59 is an exclusive pre-debit reservation. Reuse the
     // immutable journal and unique active slot, not a second ledger.
-    inline std::string ReservedBefore(Plan const& p)
+    inline std::string ReservedBefore(Plan const& p,bool includeAssertionCheck=true)
     {
         Require(p);
         auto const& q=p.quote;
         return OwnerWithoutManagedLease(p)+" AND "+ExactSnapshot(p.before)+OfflineOwner(p)+
             " AND "+D::ReservationPredicate(q,p.before,p.purchaseEpoch)+
-            StringFormat(" AND (SELECT COUNT(*) FROM ip_alt_managed_assertion WHERE operation_id={})=1"
-                " AND EXISTS (SELECT 1 FROM ip_alt_managed_assertion WHERE operation_id={} AND phase=59 AND ok=1)"
-                " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_reserved_fence WHERE operation_id={})"
+            (includeAssertionCheck?StringFormat(" AND (SELECT COUNT(*) FROM ip_alt_managed_assertion WHERE operation_id={})=1"
+                " AND EXISTS (SELECT 1 FROM ip_alt_managed_assertion WHERE operation_id={} AND phase=59 AND ok=1)",
+                q.operationId,q.operationId):"")+
+            StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_reserved_fence WHERE operation_id={})"
                 " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect WHERE operation_id={})"
                 " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel WHERE operation_id={})"
                 " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone WHERE operation_id={})"
                 " AND NOT EXISTS (SELECT 1 FROM ip_alt_travel WHERE operation_id={})",
-                q.operationId,q.operationId,q.operationId,q.operationId,q.operationId,q.operationId,q.operationId);
+                q.operationId,q.operationId,q.operationId,q.operationId,q.operationId);
     }
 
     inline void AppendJournal(CharacterDatabaseTransaction& tx,Plan const& p)
@@ -178,18 +179,33 @@ namespace IndividualProgressionExclusiveExpansion
             q.buyerGuid,q.operationId));
     }
 
+    // Read the current operation's assertion rows directly in INSERT SELECT.
+    // MySQL disallows selecting the insertion target in a VALUES subquery.
+    // The aggregate always yields one row, including for an empty set;
+    // a false predicate still aborts via the existing enforced CHECK.
+    inline void AssertReservationPhase(CharacterDatabaseTransaction& tx,uint64 operation,
+        unsigned phase,bool requireReservation,std::string const& predicate)
+    {
+        tx->Append(StringFormat(
+            "INSERT INTO ip_alt_managed_assertion(operation_id,phase,ok)"
+            " SELECT {},{},IF(({}) AND ({}),1,0)"
+            " FROM ip_alt_managed_assertion WHERE operation_id={}",
+            operation,phase,predicate,requireReservation?
+                "COUNT(*)=1 AND COALESCE(SUM(phase=59 AND ok=1),0)=1":"COUNT(*)=0",operation));
+    }
+
     inline CharacterDatabaseTransaction ReserveOffline(Plan const& p)
     {
         Require(p);
         auto tx=CharacterDatabase.BeginTransaction();
-        D::AssertInTransaction(tx,p.quote.operationId,59,Fresh(p)+OfflineOwner(p));
+        AssertReservationPhase(tx,p.quote.operationId,59,false,Fresh(p,false)+OfflineOwner(p));
         AppendJournal(tx,p);
         return tx;
     }
 
-    inline std::string ReservedAtConfirmation(Plan const& p)
+    inline std::string ReservedAtConfirmation(Plan const& p,bool includeAssertionCheck=true)
     {
-        return ReservedBefore(p)+ReferenceAtConfirmation(p)+
+        return ReservedBefore(p,includeAssertionCheck)+ReferenceAtConfirmation(p)+
             ExpansionAtConfirmation(p,p.quote.operationId)+NewMarkersClear(p);
     }
 
@@ -199,8 +215,10 @@ namespace IndividualProgressionExclusiveExpansion
         if (preReserved && !offlineOnly) throw std::invalid_argument("reserved purchase must be offline");
         auto const& q=p.quote;
         auto tx=CharacterDatabase.BeginTransaction();
-        D::AssertInTransaction(tx,q.operationId,60,preReserved?ReservedAtConfirmation(p):
-            Fresh(p,false)+(offlineOnly?OfflineOwner(p):""));
+        if (preReserved)
+            AssertReservationPhase(tx,q.operationId,60,true,ReservedAtConfirmation(p,false));
+        else
+            D::AssertInTransaction(tx,q.operationId,60,Fresh(p,false)+(offlineOnly?OfflineOwner(p):""));
         if (!preReserved) AppendJournal(tx,p);
         tx->Append(StringFormat("UPDATE characters SET money={} WHERE guid={} AND account={} AND deleteDate IS NULL AND money={}",
             p.after.money,q.buyerGuid,q.account,p.before.money));
@@ -573,7 +591,7 @@ namespace IndividualProgressionExclusiveExpansion
         if (!detachedAndFenced || !Valid(p)) return Result::PreconditionRejected;
         auto const& q=p.quote;
         auto tx=CharacterDatabase.BeginTransaction();
-        D::AssertInTransaction(tx,q.operationId,58,ReservedBefore(p));
+        AssertReservationPhase(tx,q.operationId,58,true,ReservedBefore(p,false));
         tx->Append(StringFormat("INSERT INTO ip_alt_resolution(operation_id,buyer_guid,outcome,write_sequence,write_fence,write_token)"
             " VALUES ({},{},2,{},{},{})",q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p)));
         tx->Append(StringFormat("DELETE FROM ip_alt_active_operation WHERE buyer_guid={} AND operation_id={}",
