@@ -355,6 +355,58 @@ namespace IndividualProgressionExclusiveExpansion
             q.target==7 && P::ValidPriceAndShape(q);
     }
 
+    struct LegacyAuthorization
+    {
+        uint8 ceiling=0;
+        uint8 earnedFinalMask=0;
+        uint64 revision=0;
+    };
+
+    // Only explicit, unrevoked audit records can authorize historical
+    // progress. No automatic promotion of raw markers or purchased stages.
+    // The evidence writer is an owner-approved offline migration, not this
+    // runtime reader. Ownership/marker checks are repeated on each read.
+    inline std::optional<LegacyAuthorization> ReadLegacyAuthorization(uint32 guid,uint32 account)
+    {
+        if (!guid || !account) return std::nullopt;
+        auto schema=CharacterDatabase.Query(
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()"
+            " AND TABLE_TYPE='BASE TABLE' AND ENGINE='InnoDB' AND BINARY TABLE_NAME IN"
+            " ('ip_alt_legacy_authorization','ip_alt_active_operation')");
+        if (!schema || schema->GetRowCount()!=1 || schema->Fetch()[0].IsNull() ||
+            schema->Fetch()[0].Get<uint64>()!=2) return std::nullopt;
+        auto row=CharacterDatabase.Query(
+            "SELECT a.ceiling,a.earned_final_mask,a.revision"
+            " FROM ip_alt_legacy_authorization a"
+            " JOIN characters c ON c.guid=a.character_guid AND c.account=a.account_id"
+            " WHERE c.guid={} AND c.account={} AND c.deleteDate IS NULL"
+            " AND a.revoked=0 AND a.approved_at>0 AND a.revision>0"
+            " AND OCTET_LENGTH(a.audit_reference) BETWEEN 1 AND 128"
+            " AND a.ceiling BETWEEN 1 AND 18 AND a.earned_final_mask BETWEEN 0 AND 3"
+            " AND EXISTS (SELECT 1 FROM character_queststatus_rewarded q WHERE q.guid=c.guid"
+            " AND q.quest=66000+a.ceiling AND q.active=1)"
+            " AND ((a.earned_final_mask & 1)=0 OR (a.ceiling>=7 AND EXISTS"
+            " (SELECT 1 FROM character_queststatus_rewarded q WHERE q.guid=c.guid AND q.quest=66007 AND q.active=1)))"
+            " AND ((a.earned_final_mask & 2)=0 OR (a.ceiling>=13 AND EXISTS"
+            " (SELECT 1 FROM character_queststatus_rewarded q WHERE q.guid=c.guid AND q.quest=66013 AND q.active=1)))"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation p WHERE p.buyer_guid=c.guid)",
+            guid,account);
+        if (!row || row->GetRowCount()!=1) return std::nullopt;
+        auto* f=row->Fetch();
+        if (f[0].IsNull() || f[1].IsNull() || f[2].IsNull()) return std::nullopt;
+        LegacyAuthorization proof{f[0].Get<uint8>(),f[1].Get<uint8>(),f[2].Get<uint64>()};
+        if (!proof.ceiling || proof.ceiling>18 || proof.earnedFinalMask>3 || !proof.revision ||
+            ((proof.earnedFinalMask&1) && proof.ceiling<7) ||
+            ((proof.earnedFinalMask&2) && proof.ceiling<13)) return std::nullopt;
+        return proof;
+    }
+
+    inline bool HasAuthorizedLegacyFinal(uint32 guid,uint32 account,bool wrath)
+    {
+        auto proof=ReadLegacyAuthorization(guid,account);
+        return proof && (proof->earnedFinalMask & (wrath?2u:1u));
+    }
+
     // Only Busy or PreconditionRejected is a pre-submission refusal.
     // Uncertain retains the caller's quarantine; no retry/refund/fallback.
     inline Result Submit(Plan const& p)
