@@ -670,6 +670,18 @@ public:
     };
     // Read-only diagnostics. NEVER use these reports as verifiedCeiling.
     std::optional<std::vector<AltObservationReport>> ReadAltObservationReports(Player* buyer);
+
+#define COSMIC_IP_AUDITED_REFERENCE_API_VERSION 1
+    struct AuditedReferenceReport
+    {
+        uint32 guid;
+        std::string name;
+        uint8 eligibleStage;
+        uint64 authorizationRevision;
+    };
+    // Explicit owner-approved legacy records only. Never infer an eligible
+    // reference from diagnostic observations or paid-only progression.
+    std::optional<std::vector<AuditedReferenceReport>> ReadAuditedReferenceReports(Player* buyer);
     // Development snapshot only. Reads are separate from the purchase menu.
     void LoadAltTravelEntitlement(Player* player);
     void ForgetAltTravelEntitlement(Player* player);
