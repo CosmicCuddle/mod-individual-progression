@@ -59,13 +59,13 @@ namespace IndividualProgressionExclusiveExpansion
             " AND HEX(data)='{}')",snapshot.guid,snapshot.guid,D::Hex(snapshot.expansionRaw));
     }
 
-    inline std::string LegacyAuthorizationPredicate();
-    inline std::string SettledVanillaFinalProof(uint32 guid,uint32 account);
+    inline std::string LegacyAuthorizationPredicate(uint64 ownReservation=0);
+    inline std::string SettledVanillaFinalProof(uint32 guid,uint32 account,uint64 ownReservation=0);
 
     // The debit itself must independently verify final-stage authority.
     // Keep this in the precondition/phase-60 assertion, not settlement:
     // later revocation never invalidates a purchase already committed.
-    inline std::string ExpansionAtConfirmation(Plan const& p)
+    inline std::string ExpansionAtConfirmation(Plan const& p,uint64 ownReservation=0)
     {
         auto const& q=p.quote;
         if (q.service!=P::Service::Tbc && q.service!=P::Service::Wrath) return "";
@@ -74,14 +74,14 @@ namespace IndividualProgressionExclusiveExpansion
             "EXISTS (SELECT 1 FROM ip_alt_legacy_authorization a JOIN characters c"
             " ON c.guid=a.character_guid AND c.account=a.account_id"
             " WHERE c.guid={} AND c.account={} AND (a.earned_final_mask & {})<>0 AND ({}))",
-            q.buyerGuid,q.account,wrath?2u:1u,LegacyAuthorizationPredicate());
+            q.buyerGuid,q.account,wrath?2u:1u,LegacyAuthorizationPredicate(ownReservation));
         if (wrath) return " AND "+audited;
         // A previously consumed nonrepeatable entry quest is not repaired
         // or reset by selling passage. Require no prior rewarded row.
         return StringFormat(
             " AND ({} OR {}) AND NOT EXISTS (SELECT 1 FROM character_queststatus_rewarded"
             " WHERE guid={} AND quest=10259)",
-            audited,SettledVanillaFinalProof(q.buyerGuid,q.account),q.buyerGuid);
+            audited,SettledVanillaFinalProof(q.buyerGuid,q.account,ownReservation),q.buyerGuid);
     }
 
     // Audited reference authority is required inside the debit transaction,
@@ -143,13 +143,27 @@ namespace IndividualProgressionExclusiveExpansion
 
     inline std::string OfflineOwner(Plan const& p);
 
-    inline CharacterDatabaseTransaction Build(Plan const& p,bool offlineOnly=false)
+    // Phase 59 is an exclusive pre-debit reservation. Reuse the
+    // immutable journal and unique active slot, not a second ledger.
+    inline std::string ReservedBefore(Plan const& p)
     {
         Require(p);
         auto const& q=p.quote;
-        auto tx=CharacterDatabase.BeginTransaction();
-        // Evaluate Fresh before inserting our own assertion row.
-        D::AssertInTransaction(tx,q.operationId,60,Fresh(p,false)+(offlineOnly?OfflineOwner(p):""));
+        return OwnerWithoutManagedLease(p)+" AND "+ExactSnapshot(p.before)+OfflineOwner(p)+
+            " AND "+D::ReservationPredicate(q,p.before,p.purchaseEpoch)+
+            StringFormat(" AND (SELECT COUNT(*) FROM ip_alt_managed_assertion WHERE operation_id={})=1"
+                " AND EXISTS (SELECT 1 FROM ip_alt_managed_assertion WHERE operation_id={} AND phase=59 AND ok=1)"
+                " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_reserved_fence WHERE operation_id={})"
+                " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect WHERE operation_id={})"
+                " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel WHERE operation_id={})"
+                " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone WHERE operation_id={})"
+                " AND NOT EXISTS (SELECT 1 FROM ip_alt_travel WHERE operation_id={})",
+                q.operationId,q.operationId,q.operationId,q.operationId,q.operationId,q.operationId,q.operationId);
+    }
+
+    inline void AppendJournal(CharacterDatabaseTransaction& tx,Plan const& p)
+    {
+        auto const& q=p.quote;
         tx->Append(StringFormat("INSERT INTO ip_alt_operation(operation_id,buyer_guid,buyer_account,"
             "session_epoch,service,start_stage,target_stage,ceiling_stage,reference_guid,reference_revision,"
             "state_revision,policy_revision,charge_copper,before_money,before_rewarded_mask,before_purchased_mask,"
@@ -162,6 +176,32 @@ namespace IndividualProgressionExclusiveExpansion
             D::Hex(p.before.expansionRaw),p.purchaseEpoch));
         tx->Append(StringFormat("INSERT INTO ip_alt_active_operation(buyer_guid,operation_id) VALUES ({},{})",
             q.buyerGuid,q.operationId));
+    }
+
+    inline CharacterDatabaseTransaction ReserveOffline(Plan const& p)
+    {
+        Require(p);
+        auto tx=CharacterDatabase.BeginTransaction();
+        D::AssertInTransaction(tx,p.quote.operationId,59,Fresh(p)+OfflineOwner(p));
+        AppendJournal(tx,p);
+        return tx;
+    }
+
+    inline std::string ReservedAtConfirmation(Plan const& p)
+    {
+        return ReservedBefore(p)+ReferenceAtConfirmation(p)+
+            ExpansionAtConfirmation(p,p.quote.operationId)+NewMarkersClear(p);
+    }
+
+    inline CharacterDatabaseTransaction Build(Plan const& p,bool offlineOnly=false,bool preReserved=false)
+    {
+        Require(p);
+        if (preReserved && !offlineOnly) throw std::invalid_argument("reserved purchase must be offline");
+        auto const& q=p.quote;
+        auto tx=CharacterDatabase.BeginTransaction();
+        D::AssertInTransaction(tx,q.operationId,60,preReserved?ReservedAtConfirmation(p):
+            Fresh(p,false)+(offlineOnly?OfflineOwner(p):""));
+        if (!preReserved) AppendJournal(tx,p);
         tx->Append(StringFormat("UPDATE characters SET money={} WHERE guid={} AND account={} AND deleteDate IS NULL AND money={}",
             p.after.money,q.buyerGuid,q.account,p.before.money));
         D::AssertInTransaction(tx,q.operationId,63,"ROW_COUNT()=1");
@@ -370,7 +410,7 @@ namespace IndividualProgressionExclusiveExpansion
         return sql+")";
     }
 
-    inline std::string SettledVanillaFinalProof(uint32 guid,uint32 account)
+    inline std::string SettledVanillaFinalProof(uint32 guid,uint32 account,uint64 ownReservation)
     {
         return StringFormat(
             "EXISTS (SELECT 1"
@@ -388,14 +428,14 @@ namespace IndividualProgressionExclusiveExpansion
             " AND (SELECT COUNT(*) FROM ip_alt_purchased_milestone p WHERE p.operation_id=o.operation_id)=o.target_stage-o.start_stage"
             " AND (SELECT COUNT(*) FROM ip_alt_purchased_milestone p WHERE p.operation_id=o.operation_id"
             " AND p.buyer_guid=o.buyer_guid AND p.stage>o.start_stage AND p.stage<=o.target_stage)=o.target_stage-o.start_stage"
-            " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.buyer_guid=c.guid)"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.buyer_guid=c.guid AND a.operation_id<>{})"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_reserved_fence f WHERE f.operation_id=o.operation_id)"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect e WHERE e.operation_id=o.operation_id)"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel x WHERE x.operation_id=o.operation_id)"
             " AND o.ceiling_stage=7 AND o.operation_id>0 AND o.session_epoch>0"
             " AND o.reference_guid>0 AND o.reference_guid<>o.buyer_guid"
             " AND o.reference_revision>0 AND o.state_revision>0 AND o.policy_revision>0"
-            " AND {})",guid,account,FinalVanillaTariffProof());
+            " AND {})",guid,account,ownReservation,FinalVanillaTariffProof());
     }
 
     inline bool HasSettledPurchasedVanillaFinal(uint32 guid,uint32 account)
@@ -431,9 +471,9 @@ namespace IndividualProgressionExclusiveExpansion
 
     // Shared aliases: a=authorization, c=current character. Exact same
     // eligibility predicate for a single buyer or an account candidate list.
-    inline std::string LegacyAuthorizationPredicate()
+    inline std::string LegacyAuthorizationPredicate(uint64 ownReservation)
     {
-        return
+        return StringFormat(
             "c.deleteDate IS NULL AND c.guid=a.character_guid AND c.account=a.account_id"
             " AND a.revoked=0 AND a.approved_at>0 AND a.revision>0"
             " AND OCTET_LENGTH(a.audit_reference) BETWEEN 1 AND 128"
@@ -444,7 +484,7 @@ namespace IndividualProgressionExclusiveExpansion
             " (SELECT 1 FROM character_queststatus_rewarded q WHERE q.guid=c.guid AND q.quest=66007 AND q.active=1)))"
             " AND ((a.earned_final_mask & 2)=0 OR (a.ceiling>=13 AND EXISTS"
             " (SELECT 1 FROM character_queststatus_rewarded q WHERE q.guid=c.guid AND q.quest=66013 AND q.active=1)))"
-            " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation p WHERE p.buyer_guid=c.guid)";
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation p WHERE p.buyer_guid=c.guid AND p.operation_id<>{})",ownReservation);
     }
 
     // Only explicit, unrevoked audit records can authorize historical
@@ -490,6 +530,56 @@ namespace IndividualProgressionExclusiveExpansion
         AppendSettlement(tx,p,true,true);
         return CharacterDatabase.TryExclusiveIdleTransactionOnce(
             Fresh(p)+OfflineOwner(p),tx,Settled(p)+OfflineOwner(p));
+    }
+
+    // Reserve while detached, before debit. Unknown outcomes must not
+    // retry or auto-charge; a committed hold prevents a fresh login.
+    inline Result SubmitOfflineReservation(Plan const& p,bool detachedAndFenced)
+    {
+        if (!detachedAndFenced || !Valid(p)) return Result::PreconditionRejected;
+        return CharacterDatabase.TryExclusiveIdleTransactionOnce(
+            Fresh(p)+OfflineOwner(p),ReserveOffline(p),ReservedBefore(p));
+    }
+
+    inline Result SubmitReservedAndSettleOffline(Plan const& p,bool detachedAndFenced)
+    {
+        if (!detachedAndFenced || !Valid(p)) return Result::PreconditionRejected;
+        auto tx=Build(p,true,true);
+        AppendSettlement(tx,p,true,true);
+        return CharacterDatabase.TryExclusiveIdleTransactionOnce(
+            ReservedAtConfirmation(p),tx,Settled(p)+OfflineOwner(p));
+    }
+
+    inline std::string CancelledBeforeDebit(Plan const& p)
+    {
+        Require(p);
+        auto const& q=p.quote;
+        return OwnerWithoutManagedLease(p)+" AND "+ExactSnapshot(p.before)+OfflineOwner(p)+" AND "+ExactJournal(p)+
+            StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation WHERE buyer_guid={})"
+                " AND EXISTS (SELECT 1 FROM ip_alt_resolution WHERE operation_id={} AND buyer_guid={} AND outcome=2"
+                " AND write_sequence={} AND write_fence={} AND write_token={})"
+                " AND (SELECT COUNT(*) FROM ip_alt_managed_assertion WHERE operation_id={})=2"
+                " AND (SELECT COUNT(*) FROM ip_alt_managed_assertion WHERE operation_id={} AND phase IN (58,59) AND ok=1)=2"
+                " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone WHERE operation_id={})"
+                " AND NOT EXISTS (SELECT 1 FROM ip_alt_travel WHERE operation_id={})",
+                q.buyerGuid,q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p),
+                q.operationId,q.operationId,q.operationId,q.operationId);
+    }
+
+    // Explicit cancellation only, never automatic retry/refund. Requires
+    // unchanged preimage and absence of every debit assertion.
+    inline Result CancelOfflineReservation(Plan const& p,bool detachedAndFenced)
+    {
+        if (!detachedAndFenced || !Valid(p)) return Result::PreconditionRejected;
+        auto const& q=p.quote;
+        auto tx=CharacterDatabase.BeginTransaction();
+        D::AssertInTransaction(tx,q.operationId,58,ReservedBefore(p));
+        tx->Append(StringFormat("INSERT INTO ip_alt_resolution(operation_id,buyer_guid,outcome,write_sequence,write_fence,write_token)"
+            " VALUES ({},{},2,{},{},{})",q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p)));
+        tx->Append(StringFormat("DELETE FROM ip_alt_active_operation WHERE buyer_guid={} AND operation_id={}",
+            q.buyerGuid,q.operationId));
+        return CharacterDatabase.TryExclusiveIdleTransactionOnce(
+            ReservedBefore(p),tx,CancelledBeforeDebit(p));
     }
 
     // Only Busy or PreconditionRejected is a pre-submission refusal.
