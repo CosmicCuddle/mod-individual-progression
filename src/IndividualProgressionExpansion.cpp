@@ -295,6 +295,73 @@ IndividualProgression::ReadAltObservationReports(Player* buyer)
 #endif
 }
 
+std::optional<std::vector<IndividualProgression::AuditedReferenceReport>>
+IndividualProgression::ReadAuditedReferenceReports(Player* buyer)
+{
+#ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
+    namespace X=IndividualProgressionExclusiveExpansion;
+    if (!buyer || !buyer->GetSession() || !buyer->IsInWorld() ||
+        !buyer->HasPaidExpansionSnapshotLoad() || buyer->GetSession()->IsHeadless() ||
+        buyer->GetSession()->GetSecurity()!=SEC_PLAYER || buyer->IsGameMaster() ||
+        isGMAccount(buyer) || !isNormalAccount(buyer) ||
+        !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false) ||
+        !X::LegacyAuthorizationSchemaPresent()) return std::nullopt;
+    auto const account=buyer->GetSession()->GetAccountId();
+    auto const own=buyer->GetGUID().GetCounter();
+    // Include the buyer as a sentinel so an empty alternative list is
+    // distinguishable from SQL failure. Current receipt remains IP authority.
+    auto rows=CharacterDatabase.Query(
+        "SELECT c.guid,c.name,a.ceiling,a.revision,"
+        " (SELECT COALESCE(MAX(q.quest-66000),0) FROM character_queststatus_rewarded q"
+        " WHERE q.guid=c.guid AND q.active=1 AND q.quest BETWEEN 66001 AND 66018),s.data"
+        " FROM characters c LEFT JOIN ip_alt_legacy_authorization a ON a.character_guid=c.guid"
+        " LEFT JOIN character_settings s ON s.guid=c.guid AND BINARY s.source=BINARY 'ip_paid_expansion'"
+        " WHERE c.account={} AND c.deleteDate IS NULL AND (c.guid={} OR (({})))"
+        " ORDER BY c.guid LIMIT 257",account,own,X::LegacyAuthorizationPredicate());
+    if (!rows || rows->GetRowCount()>256) return std::nullopt;
+    std::vector<AuditedReferenceReport> reports;
+    bool foundBuyer=false;
+    do
+    {
+        auto* f=rows->Fetch();
+        auto guid=f[0].Get<uint32>();
+        if (guid==own)
+        {
+            if (foundBuyer) return std::nullopt;
+            foundBuyer=true;
+            continue;
+        }
+        if (!guid || f[1].IsNull() || f[2].IsNull() || f[3].IsNull() || f[4].IsNull())
+            return std::nullopt;
+        auto ceiling=f[2].Get<uint8>();
+        auto revision=f[3].Get<uint64>();
+        auto raw=f[4].Get<uint32>();
+        if (!ceiling || ceiling>18 || !revision || raw<ceiling || raw>18)
+            return std::nullopt;
+        uint8 effective=static_cast<uint8>(raw);
+        if (IsPaidExpansionActive())
+        {
+            if (f[5].IsNull()) continue;
+            auto receipt=ReceiptPolicy::DecodeRaw(f[5].Get<std::string>(),true);
+            if (!receipt) continue;
+            effective=EffectiveAccountStage(effective,
+                receipt.ledger.fields[ReceiptPolicy::WrathFlag]!=ReceiptPolicy::FlagNone);
+        }
+        auto eligible=std::min(ceiling,effective);
+        if (eligible)
+            reports.push_back({guid,f[1].Get<std::string>(),eligible,revision});
+    } while (rows->NextRow());
+    if (!foundBuyer) return std::nullopt;
+    std::sort(reports.begin(),reports.end(),[](auto const& x,auto const& y)
+    {
+        return x.eligibleStage!=y.eligibleStage?x.eligibleStage>y.eligibleStage:x.guid<y.guid;
+    });
+    return reports;
+#else
+    return std::nullopt;
+#endif
+}
+
 void IndividualProgression::ForgetAltTravelEntitlement(Player* player)
 {
     if (!player) return;
