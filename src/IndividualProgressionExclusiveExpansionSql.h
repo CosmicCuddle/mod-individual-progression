@@ -25,6 +25,10 @@ namespace IndividualProgressionExclusiveExpansion
         auto after=P::ExpectedAfter(p.quote,p.before,p.purchaseEpoch);
         bool const travel=p.quote.service==P::Service::Travel;
         bool const expansion=p.quote.service==P::Service::Tbc || p.quote.service==P::Service::Wrath;
+        auto const receipt=IndividualProgressionReceiptPolicy::DecodeRaw(p.before.expansionRaw,p.before.expansionRowPresent);
+        if (!receipt || (p.quote.service==P::Service::Wrath &&
+            receipt.ledger.fields[IndividualProgressionReceiptPolicy::TbcFlag]==IndividualProgressionReceiptPolicy::FlagNone))
+            return false;
         return ((expansion && p.quote.ceiling==0) ||
                 (travel && p.quote.ceiling>=6 && p.quote.ceiling<=18) ||
                 (Vanilla(p.quote.service) && p.quote.target<=7)) &&
@@ -56,6 +60,29 @@ namespace IndividualProgressionExclusiveExpansion
     }
 
     inline std::string LegacyAuthorizationPredicate();
+    inline std::string SettledVanillaFinalProof(uint32 guid,uint32 account);
+
+    // The debit itself must independently verify final-stage authority.
+    // Keep this in the precondition/phase-60 assertion, not settlement:
+    // later revocation never invalidates a purchase already committed.
+    inline std::string ExpansionAtConfirmation(Plan const& p)
+    {
+        auto const& q=p.quote;
+        if (q.service!=P::Service::Tbc && q.service!=P::Service::Wrath) return "";
+        bool const wrath=q.service==P::Service::Wrath;
+        auto audited=StringFormat(
+            "EXISTS (SELECT 1 FROM ip_alt_legacy_authorization a JOIN characters c"
+            " ON c.guid=a.character_guid AND c.account=a.account_id"
+            " WHERE c.guid={} AND c.account={} AND (a.earned_final_mask & {})<>0 AND ({}))",
+            q.buyerGuid,q.account,wrath?2u:1u,LegacyAuthorizationPredicate());
+        if (wrath) return " AND "+audited;
+        // A previously consumed nonrepeatable entry quest is not repaired
+        // or reset by selling passage. Require no prior rewarded row.
+        return StringFormat(
+            " AND ({} OR {}) AND NOT EXISTS (SELECT 1 FROM character_queststatus_rewarded"
+            " WHERE guid={} AND quest=10259)",
+            audited,SettledVanillaFinalProof(q.buyerGuid,q.account),q.buyerGuid);
+    }
 
     // Audited reference authority is required inside the debit transaction,
     // not just in a menu preview. This verifies a durable lower bound on
@@ -94,7 +121,7 @@ namespace IndividualProgressionExclusiveExpansion
             StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation WHERE buyer_guid={})"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_operation WHERE operation_id={})"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel WHERE operation_id={})",
-            q.buyerGuid,q.operationId,q.operationId)+ReferenceAtConfirmation(p)+NewMarkersClear(p)+
+            q.buyerGuid,q.operationId,q.operationId)+ReferenceAtConfirmation(p)+ExpansionAtConfirmation(p)+NewMarkersClear(p)+
             (includeAssertionCheck?StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_assertion WHERE operation_id={})",q.operationId):"");
     }
 
@@ -315,20 +342,31 @@ namespace IndividualProgressionExclusiveExpansion
     // Not a natural-earned reference ceiling. Verify historical settlement,
     // exact tariff and purchased milestone ownership; current money and
     // selected reference may legitimately change after the purchase.
-    inline bool HasSettledPurchasedVanillaFinal(uint32 guid,uint32 account)
+    // Derived from the same fixed tariff as menu and payment preparation.
+    // Stage 7 can only be the final next-tier step or a bundle ending at 7.
+    inline std::string FinalVanillaTariffProof()
     {
-        if (!guid || !account) return false;
-        auto schema=CharacterDatabase.Query(
-            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()"
-            " AND TABLE_TYPE='BASE TABLE' AND ENGINE='InnoDB' AND BINARY TABLE_NAME IN ("
-            "'ip_alt_operation','ip_alt_purchased_milestone','ip_alt_resolution','ip_alt_managed_assertion',"
-            "'ip_alt_managed_reserved_fence','ip_alt_managed_effect','ip_alt_managed_cancel','ip_alt_active_operation')");
-        if (!schema || schema->GetRowCount()!=1 || schema->Fetch()[0].IsNull() ||
-            schema->Fetch()[0].Get<uint64>()!=8) return false;
-        auto row=CharacterDatabase.Query(
-            "SELECT o.operation_id,o.buyer_guid,o.buyer_account,o.session_epoch,"
-            "o.service,o.start_stage,o.target_stage,o.ceiling_stage,o.reference_guid,"
-            "o.reference_revision,o.state_revision,o.policy_revision,o.charge_copper"
+        namespace T=IndividualProgressionAltTariff;
+        std::string sql="(";
+        bool first=true;
+        for (uint8 start=0;start<7;++start)
+            for (auto kind:{T::Kind::Next,T::Kind::Complete})
+            {
+                auto price=T::MakeQuote(start,7,kind);
+                if (!price || price->target!=7) continue;
+                if (!first) sql+=" OR ";
+                first=false;
+                sql+=StringFormat("(o.service={} AND o.start_stage={} AND o.charge_copper={})",
+                    static_cast<unsigned>(kind==T::Kind::Next?P::Service::NextTier:P::Service::Complete),
+                    static_cast<unsigned>(start),price->total);
+            }
+        return sql+")";
+    }
+
+    inline std::string SettledVanillaFinalProof(uint32 guid,uint32 account)
+    {
+        return StringFormat(
+            "EXISTS (SELECT 1"
             " FROM ip_alt_purchased_milestone m"
             " JOIN ip_alt_operation o ON o.operation_id=m.operation_id AND o.buyer_guid=m.buyer_guid"
             " JOIN characters c ON c.guid=o.buyer_guid AND c.account=o.buyer_account"
@@ -346,18 +384,25 @@ namespace IndividualProgressionExclusiveExpansion
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.buyer_guid=c.guid)"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_reserved_fence f WHERE f.operation_id=o.operation_id)"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect e WHERE e.operation_id=o.operation_id)"
-            " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel x WHERE x.operation_id=o.operation_id)",
-            guid,account);
-        if (!row || row->GetRowCount()!=1) return false;
-        auto* f=row->Fetch();
-        for (unsigned i=0;i<13;++i) if (f[i].IsNull()) return false;
-        P::Quote q{f[0].Get<uint64>(),f[1].Get<uint32>(),f[2].Get<uint32>(),
-            f[3].Get<uint64>(),static_cast<P::Service>(f[4].Get<uint8>()),
-            f[5].Get<uint8>(),f[6].Get<uint8>(),f[7].Get<uint8>(),
-            f[8].Get<uint32>(),f[9].Get<uint64>(),f[10].Get<uint64>(),
-            f[11].Get<uint64>(),f[12].Get<uint32>()};
-        return q.buyerGuid==guid && q.account==account && Vanilla(q.service) &&
-            q.target==7 && P::ValidPriceAndShape(q);
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel x WHERE x.operation_id=o.operation_id)"
+            " AND o.ceiling_stage=7 AND o.operation_id>0 AND o.session_epoch>0"
+            " AND o.reference_guid>0 AND o.reference_guid<>o.buyer_guid"
+            " AND o.reference_revision>0 AND o.state_revision>0 AND o.policy_revision>0"
+            " AND {})",guid,account,FinalVanillaTariffProof());
+    }
+
+    inline bool HasSettledPurchasedVanillaFinal(uint32 guid,uint32 account)
+    {
+        if (!guid || !account) return false;
+        auto schema=CharacterDatabase.Query(
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()"
+            " AND TABLE_TYPE='BASE TABLE' AND ENGINE='InnoDB' AND BINARY TABLE_NAME IN ("
+            "'ip_alt_operation','ip_alt_purchased_milestone','ip_alt_resolution','ip_alt_managed_assertion',"
+            "'ip_alt_managed_reserved_fence','ip_alt_managed_effect','ip_alt_managed_cancel','ip_alt_active_operation')");
+        if (!schema || schema->GetRowCount()!=1 || schema->Fetch()[0].IsNull() ||
+            schema->Fetch()[0].Get<uint64>()!=8) return false;
+        auto row=CharacterDatabase.Query("SELECT IF(({}),1,0)",SettledVanillaFinalProof(guid,account));
+        return row && row->GetRowCount()==1 && !row->Fetch()[0].IsNull() && row->Fetch()[0].Get<uint32>()==1;
     }
 
     struct LegacyAuthorization
