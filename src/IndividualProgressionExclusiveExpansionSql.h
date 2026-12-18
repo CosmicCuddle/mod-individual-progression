@@ -318,7 +318,7 @@ namespace IndividualProgressionExclusiveExpansion
     // No mutation, refund, entitlement grant, or slot release occurs here.
     enum class RecoveryKind { Expansion, Travel, Vanilla };
 
-    inline std::optional<Plan> ReadPendingCommitted(uint32 guid,uint32 account,RecoveryKind kind)
+    inline std::optional<Plan> ReadPendingJournal(uint32 guid,uint32 account,RecoveryKind kind)
     {
         if (!guid || !account) return std::nullopt;
         auto row=CharacterDatabase.Query(
@@ -351,7 +351,28 @@ namespace IndividualProgressionExclusiveExpansion
         if (!after) return std::nullopt;
         Plan plan{q,before,*after,epoch};
         if (!Valid(plan)) return std::nullopt;
-        auto proof=CharacterDatabase.Query("SELECT IF(({}),1,0)",Effect(plan));
+        return plan;
+    }
+
+    inline std::optional<Plan> ReadPendingCommitted(uint32 guid,uint32 account,RecoveryKind kind)
+    {
+        auto plan=ReadPendingJournal(guid,account,kind);
+        if (!plan) return std::nullopt;
+        auto proof=CharacterDatabase.Query("SELECT IF(({}),1,0)",Effect(*plan));
+        if (!proof || proof->GetRowCount()!=1 || proof->Fetch()[0].IsNull() ||
+            proof->Fetch()[0].Get<uint32>()!=1)
+            return std::nullopt;
+        return plan;
+    }
+
+    // Reconstruct a reservation using only durable data. A phase-59
+    // journal is not a committed effect. An absent/malformed proof
+    // leaves the active slot untouched, never authorizes admission.
+    inline std::optional<Plan> ReadPendingUnpaidReservation(uint32 guid,uint32 account,RecoveryKind kind)
+    {
+        auto plan=ReadPendingJournal(guid,account,kind);
+        if (!plan) return std::nullopt;
+        auto proof=CharacterDatabase.Query("SELECT IF(({}),1,0)",ReservedBefore(*plan));
         if (!proof || proof->GetRowCount()!=1 || proof->Fetch()[0].IsNull() ||
             proof->Fetch()[0].Get<uint32>()!=1)
             return std::nullopt;

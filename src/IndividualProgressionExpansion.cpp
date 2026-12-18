@@ -1277,7 +1277,7 @@ public:
             LOG_WARN("module","Alt Progression startup recovery: too many retained purchases; manual review required");
             return;
         }
-        unsigned recovered=0,held=0;
+        unsigned recovered=0,cancelled=0,held=0;
         do
         {
             auto* fields=rows->Fetch();
@@ -1294,9 +1294,20 @@ public:
                     !sWorldSessionMgr->BlocksLegacyCharacterAdmission(account,guid);
             };
             if (!noLiveOwner()) { ++held; continue; }
-            auto plan=service==X::P::Service::Travel ? X::ReadPendingCommittedTravel(guid,account) :
-                X::Vanilla(service) ? X::ReadPendingCommittedVanilla(guid,account) :
-                X::ReadPendingCommittedExpansion(guid,account);
+            auto kind=service==X::P::Service::Travel ? X::RecoveryKind::Travel :
+                X::Vanilla(service) ? X::RecoveryKind::Vanilla : X::RecoveryKind::Expansion;
+            // Never complete a merely reserved purchase on startup.
+            // Only an exact phase-59 unchanged preimage may be cancelled.
+            // Eligibility may have expired; cancellation does not grant it.
+            if (auto unpaid=X::ReadPendingUnpaidReservation(guid,account,kind))
+            {
+                if (X::CancelOfflineReservation(*unpaid,noLiveOwner())==X::Result::VerifiedCommit)
+                    ++cancelled;
+                else
+                    ++held;
+                continue;
+            }
+            auto plan=X::ReadPendingCommitted(guid,account,kind);
             // No in-memory character has been loaded. A subsequent fresh
             // admission must read the settled DB state, not an old holder.
             // Busy or uncertain: retain recovery protection; never re-debit.
@@ -1305,8 +1316,8 @@ public:
             else
                 ++held;
         } while (rows->NextRow());
-        LOG_INFO("module","Alt Progression startup recovery: {} verified settlements, {} held for review",
-            recovered,held);
+        LOG_INFO("module","Alt Progression startup recovery: {} verified settlements, {} verified unpaid cancellations, {} held for review",
+            recovered,cancelled,held);
     }
 };
 #endif
