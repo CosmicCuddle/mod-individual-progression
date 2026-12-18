@@ -231,7 +231,7 @@ namespace IndividualProgressionExclusiveExpansion
             p.quote.buyerGuid,p.quote.account);
     }
 
-    inline void AppendSettlement(CharacterDatabaseTransaction const& tx,Plan const& p,bool ownerReconciled,bool offlineOnly)
+    inline void AppendSettlement(CharacterDatabaseTransaction& tx,Plan const& p,bool ownerReconciled,bool offlineOnly)
     {
         Require(p);
         if (!tx || !ownerReconciled) throw std::invalid_argument("owner reconciliation required");
