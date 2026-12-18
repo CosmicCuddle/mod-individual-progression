@@ -55,20 +55,25 @@ namespace IndividualProgressionExclusiveExpansion
             " AND HEX(data)='{}')",snapshot.guid,snapshot.guid,D::Hex(snapshot.expansionRaw));
     }
 
-    // This proves only unchanged selection revision and account ownership.
-    // The caller MUST independently resolve the highest/manual eligible
-    // reference, verified earned provenance and useful flightmasters before
-    // quoting or submitting. Raw stage markers alone cannot authorize sale.
+    inline std::string LegacyAuthorizationPredicate();
+
+    // Audited reference authority is required inside the debit transaction,
+    // not just in a menu preview. This verifies a durable lower bound on
+    // earned eligibility; the caller must still resolve the exact effective
+    // stage, automatic highest/manual identity, caps and useful flightmasters.
+    // Natural event authority is not yet supplied by this adapter.
     inline std::string ReferenceAtConfirmation(Plan const& p)
     {
         if (p.quote.service!=P::Service::Travel && !Vanilla(p.quote.service)) return "";
         auto const& q=p.quote;
         return StringFormat(
-            " AND EXISTS (SELECT 1 FROM characters WHERE guid={} AND account={} AND deleteDate IS NULL)"
-            " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation WHERE buyer_guid={})"
+            " AND EXISTS (SELECT 1 FROM ip_alt_legacy_authorization a JOIN characters c"
+            " ON c.guid=a.character_guid AND c.account=a.account_id"
+            " WHERE c.guid={} AND c.account={} AND a.ceiling>={} AND ({}))"
             " AND EXISTS (SELECT 1 FROM ip_alt_reference WHERE buyer_guid={} AND revision={}"
             " AND ((mode=0 AND reference_guid IS NULL) OR (mode=1 AND reference_guid={})))",
-            q.referenceGuid,q.account,q.referenceGuid,q.buyerGuid,q.referenceVersion,q.referenceGuid);
+            q.referenceGuid,q.account,q.ceiling,LegacyAuthorizationPredicate(),
+            q.buyerGuid,q.referenceVersion,q.referenceGuid);
     }
 
     // Hidden marker quests only. Never convert a quest in progress into
