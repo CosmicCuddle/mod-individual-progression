@@ -756,7 +756,6 @@ bool IndividualProgression::QueueControlledExpansionPurchase(Player* player,
     namespace X=IndividualProgressionExclusiveExpansion;
     namespace P=IndividualProgressionAltPurchase;
     using Delivery=WorldSession::ControlledRelogDelivery;
-    using Result=X::Result;
     if (!exclusiveWritersVerified || !player || !player->GetSession() ||
         !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false) ||
         !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
@@ -790,18 +789,15 @@ bool IndividualProgression::QueueControlledExpansionPurchase(Player* player,
                 !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false) ||
                 !IsPaidExpansionActive() || !PaidExpansionStoreSaving())
                 return Delivery::Refused;
-            auto reserved=X::SubmitOfflineReservation(plan,true);
-            if (reserved==Result::Uncertain) return Delivery::Uncertain;
-            if (reserved!=Result::VerifiedCommit) return Delivery::Refused;
-            auto paid=X::SubmitReservedAndSettleOffline(plan,true);
-            if (paid==Result::VerifiedCommit) return Delivery::Settled;
-            if (paid==Result::Uncertain) return Delivery::Uncertain;
-            // Only a definite pre-submission refusal may attempt an exact
-            // unpaid cancellation. Never retry the debit or refund gold.
-            auto cancelled=X::CancelOfflineReservation(plan,true);
-            if (cancelled==Result::VerifiedCommit) return Delivery::Refused;
-            if (cancelled==Result::Uncertain) return Delivery::Uncertain;
-            return Delivery::Retained;
+            switch (X::DeliverReservedOffline(plan,true))
+            {
+                case X::OfflineDelivery::Settled: return Delivery::Settled;
+                case X::OfflineDelivery::Retained: return Delivery::Retained;
+                case X::OfflineDelivery::Uncertain: return Delivery::Uncertain;
+                case X::OfflineDelivery::Refused:
+                case X::OfflineDelivery::BusyBeforeReservation: return Delivery::Refused;
+            }
+            return Delivery::Uncertain;
         });
 #else
     (void)player; (void)shown; (void)fresh; (void)before; (void)purchaseEpoch; (void)exclusiveWritersVerified;

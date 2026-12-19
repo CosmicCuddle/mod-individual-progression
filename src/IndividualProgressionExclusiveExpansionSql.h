@@ -621,6 +621,27 @@ namespace IndividualProgressionExclusiveExpansion
             ReservedBefore(p),tx,CancelledBeforeDebit(p));
     }
 
+    // Shared controlled-relog execution for ALL five services. The
+    // caller must independently establish detached owner/writer coverage.
+    // BusyBeforeReservation is the only retryable busy outcome; never
+    // replay a debit or conceal a retained/uncertain reservation.
+    enum class OfflineDelivery { Refused, BusyBeforeReservation, Settled, Retained, Uncertain };
+
+    inline OfflineDelivery DeliverReservedOffline(Plan const& p,bool detachedAndFenced)
+    {
+        auto reserved=SubmitOfflineReservation(p,detachedAndFenced);
+        if (reserved==Result::Busy) return OfflineDelivery::BusyBeforeReservation;
+        if (reserved==Result::Uncertain) return OfflineDelivery::Uncertain;
+        if (reserved!=Result::VerifiedCommit) return OfflineDelivery::Refused;
+        auto paid=SubmitReservedAndSettleOffline(p,detachedAndFenced);
+        if (paid==Result::VerifiedCommit) return OfflineDelivery::Settled;
+        if (paid==Result::Uncertain) return OfflineDelivery::Uncertain;
+        auto cancelled=CancelOfflineReservation(p,detachedAndFenced);
+        if (cancelled==Result::VerifiedCommit) return OfflineDelivery::Refused;
+        if (cancelled==Result::Uncertain) return OfflineDelivery::Uncertain;
+        return OfflineDelivery::Retained;
+    }
+
     // Only Busy or PreconditionRejected is a pre-submission refusal.
     // Uncertain retains the caller's quarantine; no retry/refund/fallback.
     inline Result Submit(Plan const& p)
