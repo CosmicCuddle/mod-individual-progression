@@ -49,7 +49,8 @@ int main()
     wrong=c; wrong.markers&=~StageBit(7); assert(!EvaluateNatural(wrong,kt));
     wrong=c; wrong.questRewards=0; assert(!EvaluateNatural(wrong,quest));
     wrong=c; wrong.markers=262144; assert(!EvaluateNatural(wrong,kt));
-    auto bad=kt; bad.revoked=true; assert(!EvaluateNatural(c,bad));
+    auto bad=kt; bad.revoked=true;
+    proof=EvaluateNatural(c,bad); assert(proof && proof->earnedCeiling==0 && proof->earnedFinalMask==0);
     bad=kt; bad.revision=0; assert(!EvaluateNatural(c,bad));
     bad=kt; bad.events[0].account=99; assert(!EvaluateNatural(c,bad));
     bad=kt; bad.events[0].guid=99; assert(!EvaluateNatural(c,bad));
@@ -85,7 +86,8 @@ int main()
     corrupt=accountRows; corrupt[1].natural.account=43;
     assert(!ProjectNaturalAccount(10,42,corrupt));
     corrupt=accountRows; corrupt[1].natural.revoked=true;
-    assert(!ProjectNaturalAccount(10,42,corrupt));
+    accountProof=ProjectNaturalAccount(10,42,corrupt);
+    assert(accountProof && accountProof->size()==2 && (*accountProof)[0].earnedCeiling==0);
     corrupt=accountRows; corrupt[1].character.active=false;
     assert(!ProjectNaturalAccount(10,42,corrupt));
     corrupt=accountRows; corrupt[1].natural.events[0].guid=12;
@@ -128,7 +130,7 @@ int main()
     changed=evidence; changed.origins[0].key.clear();
     assert(!ValidateEvidenceRead(changed,10,42,1));
     changed=evidence; changed.natural->revoked=true;
-    assert(!ValidateEvidenceRead(changed,10,42,1));
+    assert(ValidateEvidenceRead(changed,10,42,1) && !SameEvidenceRead(evidence,changed));
     changed=evidence; changed.legacy->account=43;
     assert(!ValidateEvidenceRead(changed,10,42,1));
     std::cout << "earned authority policy, account projection and exact evidence read: PASS\n";

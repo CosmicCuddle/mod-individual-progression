@@ -84,12 +84,14 @@ namespace IndividualProgressionEarnedAuthority
 
     // Event ordinals are contiguous; authority revision is independent and
     // must advance on all authority state changes. No certification writer yet.
-    // A valid empty ledger has no authority, unlike an unavailable read.
+    // Valid empty/revoked ledgers have no authority, unlike an unavailable read.
+    // Revoked history is still structurally checked; current marker/source
+    // proof is required only for evidence that can contribute authority.
     inline std::optional<EarnedAuthority> EvaluateNatural(CurrentCharacter const& c,
         NaturalSnapshot const& s)
     {
         if (!c.active || !c.guid || !c.account || c.guid!=s.guid || c.account!=s.account ||
-            c.markers>262143 || c.questRewards>15 || s.revoked ||
+            c.markers>262143 || c.questRewards>15 || (s.revoked && !s.revision) ||
             s.events.size()>18 || s.revision<s.events.size())
             return std::nullopt;
         U32 bosses=0,quests=0,seenQuestIds=0;
@@ -97,7 +99,7 @@ namespace IndividualProgressionEarnedAuthority
         for (auto const& e:s.events)
         {
             if (e.guid!=c.guid || e.account!=c.account || e.ordinal!=++ordinal ||
-                !MappedEvent(e.stage,e.kind,e.id) || !(c.markers&StageBit(e.stage)))
+                !MappedEvent(e.stage,e.kind,e.id) || (!s.revoked && !(c.markers&StageBit(e.stage))))
                 return std::nullopt;
             if (e.kind==0)
             {
@@ -107,13 +109,14 @@ namespace IndividualProgressionEarnedAuthority
             else
             {
                 auto bit=QuestBit(e.id);
-                if (!(c.questRewards&bit) || (seenQuestIds&bit)) return std::nullopt;
+                if ((!s.revoked && !(c.questRewards&bit)) || (seenQuestIds&bit)) return std::nullopt;
                 seenQuestIds|=bit;
                 // Entry quest 10259 follows an entitlement, including E1.
                 // Do not let that quest alone manufacture an earned ceiling.
                 if (e.stage!=8) quests|=StageBit(e.stage);
             }
         }
+        if (s.revoked) return EarnedAuthority{c.guid,c.account,0,0,s.revision};
         U8 ceiling=0;
         for (U8 stage=18;stage>0;--stage)
             if ((bosses|quests)&StageBit(stage)) { ceiling=stage; break; }
@@ -221,6 +224,29 @@ namespace IndividualProgressionEarnedAuthority
                 ((a.finalMask&2) && !(c.markers&StageBit(13))))) return std::nullopt;
         }
         return read;
+    }
+
+    // Source-specific projection. Keep the original EvidenceRead for exact
+    // revalidation; neither source substitutes for, repairs or revives the
+    // other. A whole-character integrity incident requires both sources to
+    // be reviewed/revoked by the owning lifecycle service.
+    struct EvidenceSources
+    {
+        std::optional<EarnedAuthority> natural,legacy;
+    };
+    inline std::optional<EvidenceSources> ProjectEvidenceSources(
+        std::optional<EvidenceRead> const& read,U32 guid,U32 account,U32 approvedOriginVersion)
+    {
+        if (!ValidateEvidenceRead(read,guid,account,approvedOriginVersion)) return std::nullopt;
+        EvidenceSources sources;
+        if (read->natural) sources.natural=EvaluateNatural(read->character,*read->natural);
+        if (read->legacy)
+        {
+            auto const& a=*read->legacy;
+            sources.legacy=EarnedAuthority{guid,account,a.revoked?U8(0):a.ceiling,
+                a.revoked?U8(0):a.finalMask,a.revision};
+        }
+        return sources;
     }
 
     // Exact evidence equality only. The caller still needs the current
