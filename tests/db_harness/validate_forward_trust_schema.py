@@ -48,10 +48,10 @@ INSERT INTO ip_alt_trust_scope(scope_kind,scope_id,account_id,state,revision,nat
 gen_cols="generation,character_guid,account_id,policy_version,baseline_version,baseline,commission_audit,commissioned_at,state,revision"
 def generation(g,guid,account=42):
     return f"INSERT INTO ip_alt_trust_generation({gen_cols}) VALUES ({g},{guid},{account},1,1,0x0041FF,'fixture-review',100,1,1)"
+sql(generation(104,10,43),error=1452)
 sql(generation(101,10))
 sql(generation(102,11))
 sql(generation(103,10),error=1062)
-sql(generation(104,10,43),error=1452)
 assert sql("SELECT COUNT(*) FROM ip_alt_natural_event")=="0"
 assert sql("SELECT COUNT(*) FROM ip_alt_natural_authority")=="0"
 occ_cols="sequence_id,allocation_domain,request_key,policy_version,stage,event_kind,event_id,canonical_route,canonical_start,realm_revision,started_at,state,revision"
@@ -63,11 +63,11 @@ sql(occurrence(202,request="other-request"),error=1062)
 attempt_cols="attempt_id,character_guid,account_id,generation,policy_version,allocation_domain,occurrence_sequence,stage,event_kind,event_id,preparation_epoch,generation_revision,realm_revision,account_revision,character_revision,fresh_start,started_at,state,revision"
 def attempt(a,guid,gen,seq=201,domain=90,stage=7,event=351019,account=42,realm=1,charrev=1):
     return f"INSERT INTO ip_alt_trusted_attempt({attempt_cols}) VALUES ({a},{guid},{account},{gen},1,{domain},{seq},{stage},0,{event},99,1,{realm},1,{charrev},'verified-fixture-start',102,0,1)"
+sql(attempt(303,10,102),error=1452)
+sql(attempt(303,10,101,event=25315),error=1452)
 sql(attempt(301,10,101))
 sql(attempt(302,11,102))
 sql(attempt(303,10,101),error=1062)
-sql(attempt(303,10,102),error=1452)
-sql(attempt(303,10,101,event=25315),error=1452)
 assert sql("SELECT COUNT(*) FROM ip_alt_trusted_attempt WHERE allocation_domain=90 AND occurrence_sequence=201")=="2"
 assert sql("UPDATE ip_alt_trusted_occurrence SET state=1,revision=2,terminal_at=103,completion_proof=0x0042FF WHERE sequence_id=201 AND state=0 AND revision=1; SELECT ROW_COUNT()")=="1"
 assert sql("UPDATE ip_alt_trusted_occurrence SET state=1,revision=2,terminal_at=103,completion_proof=0x0042FF WHERE sequence_id=201 AND state=0 AND revision=1; SELECT ROW_COUNT()")=="0"
@@ -90,7 +90,7 @@ assert sql("SELECT state FROM ip_alt_trusted_attempt WHERE attempt_id=302")=="1"
 assert sql("SELECT COUNT(*) FROM ip_alt_natural_event")=="1"
 sql("INSERT INTO ip_alt_natural_authority(character_guid,account_id,generation,revision,revoked) VALUES (11,42,102,2,0)")
 sql(event(302,11,102,key="00"*26),error=3819)
-sql(event(301,11,102),error=1452)
+sql(event(399,11,102),error=1452)
 sql("START TRANSACTION; UPDATE ip_alt_trusted_attempt SET state=2,revision=3,terminal_at=105 WHERE attempt_id=302 AND state=1 AND revision=2;"+event(302,11,102)+"; UPDATE ip_alt_trust_scope SET natural_revision=2 WHERE scope_kind=2 AND scope_id=11; COMMIT;")
 assert sql("SELECT COUNT(DISTINCT origin_key),COUNT(*) FROM ip_alt_natural_event")=="1\t2"
 # Terminal revoke, close, explicit fresh generation; retain old event and audit.
