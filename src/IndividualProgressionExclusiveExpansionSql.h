@@ -704,22 +704,59 @@ namespace IndividualProgressionExclusiveExpansion
             Fresh(p)+OfflineOwner(p),tx,Settled(p)+OfflineOwner(p));
     }
 
+    // Operation-scoped SQL contract shared by the existing exclusive
+    // dispatcher and the future protected writer dispatcher. No builder
+    // submits SQL or establishes writer ownership. Hold is the existing
+    // phase-59 journal and active slot, NOT another reservation or ledger.
+    enum class OfflineStep { Hold, SettleDebit, Cancel };
+
+    struct OfflineStepSql
+    {
+        OfflineStep step;
+        uint32 guid;
+        uint64 operation;
+        std::string precondition;
+        CharacterDatabaseTransaction transaction;
+        std::string proof;
+    };
+
+    inline OfflineStepSql BuildOfflineHold(Plan const& p,ReferenceSelectionGuard const* guard=nullptr)
+    {
+        Require(p);
+        return {OfflineStep::Hold,p.quote.buyerGuid,p.quote.operationId,
+            Fresh(p)+OfflineOwner(p)+ExactReferenceSelection(p,guard),
+            ReserveOffline(p,guard),ReservedBefore(p)};
+    }
+
+    inline OfflineStepSql BuildOfflineDebit(Plan const& p,ReferenceSelectionGuard const* guard=nullptr)
+    {
+        Require(p);
+        auto tx=Build(p,true,true,guard);
+        AppendSettlement(tx,p,true,true);
+        return {OfflineStep::SettleDebit,p.quote.buyerGuid,p.quote.operationId,
+            ReservedAtConfirmation(p)+ExactReferenceSelection(p,guard),tx,Settled(p)+OfflineOwner(p)};
+    }
+
+    // Existing development-only dispatcher. The caller still has to
+    // establish detached writer coverage; this is not the new fence API.
+    inline Result SubmitExclusiveOfflineStep(OfflineStepSql const& step)
+    {
+        return CharacterDatabase.TryExclusiveIdleTransactionOnce(
+            step.precondition,step.transaction,step.proof);
+    }
+
     // Reserve while detached, before debit. Unknown outcomes must not
     // retry or auto-charge; a committed hold prevents a fresh login.
     inline Result SubmitOfflineReservation(Plan const& p,bool detachedAndFenced,ReferenceSelectionGuard const* guard=nullptr)
     {
         if (!detachedAndFenced || !Valid(p)) return Result::PreconditionRejected;
-        return CharacterDatabase.TryExclusiveIdleTransactionOnce(
-            Fresh(p)+OfflineOwner(p)+ExactReferenceSelection(p,guard),ReserveOffline(p,guard),ReservedBefore(p));
+        return SubmitExclusiveOfflineStep(BuildOfflineHold(p,guard));
     }
 
     inline Result SubmitReservedAndSettleOffline(Plan const& p,bool detachedAndFenced,ReferenceSelectionGuard const* guard=nullptr)
     {
         if (!detachedAndFenced || !Valid(p)) return Result::PreconditionRejected;
-        auto tx=Build(p,true,true,guard);
-        AppendSettlement(tx,p,true,true);
-        return CharacterDatabase.TryExclusiveIdleTransactionOnce(
-            ReservedAtConfirmation(p)+ExactReferenceSelection(p,guard),tx,Settled(p)+OfflineOwner(p));
+        return SubmitExclusiveOfflineStep(BuildOfflineDebit(p,guard));
     }
 
     inline std::string CancelledBeforeDebit(Plan const& p)
@@ -740,9 +777,9 @@ namespace IndividualProgressionExclusiveExpansion
 
     // Explicit cancellation only, never automatic retry/refund. Requires
     // unchanged preimage and absence of every debit assertion.
-    inline Result CancelOfflineReservation(Plan const& p,bool detachedAndFenced)
+    inline OfflineStepSql BuildOfflineCancel(Plan const& p)
     {
-        if (!detachedAndFenced || !Valid(p)) return Result::PreconditionRejected;
+        Require(p);
         auto const& q=p.quote;
         auto tx=CharacterDatabase.BeginTransaction();
         AssertReservationPhase(tx,q.operationId,58,true,ReservedBefore(p,false));
@@ -750,8 +787,14 @@ namespace IndividualProgressionExclusiveExpansion
             " VALUES ({},{},2,{},{},{})",q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p)));
         tx->Append(StringFormat("DELETE FROM ip_alt_active_operation WHERE buyer_guid={} AND operation_id={}",
             q.buyerGuid,q.operationId));
-        return CharacterDatabase.TryExclusiveIdleTransactionOnce(
-            ReservedBefore(p),tx,CancelledBeforeDebit(p));
+        return {OfflineStep::Cancel,q.buyerGuid,q.operationId,
+            ReservedBefore(p),tx,CancelledBeforeDebit(p)};
+    }
+
+    inline Result CancelOfflineReservation(Plan const& p,bool detachedAndFenced)
+    {
+        if (!detachedAndFenced || !Valid(p)) return Result::PreconditionRejected;
+        return SubmitExclusiveOfflineStep(BuildOfflineCancel(p));
     }
 
     // Shared controlled-relog execution for ALL five services. The
