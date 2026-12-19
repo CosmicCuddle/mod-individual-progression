@@ -50,15 +50,15 @@ int main()
     wrong=c; wrong.questRewards=0; assert(!EvaluateNatural(wrong,quest));
     wrong=c; wrong.markers=262144; assert(!EvaluateNatural(wrong,kt));
     auto bad=kt; bad.revoked=true; assert(!EvaluateNatural(c,bad));
-    bad=kt; bad.revision=2; assert(!EvaluateNatural(c,bad));
+    bad=kt; bad.revision=0; assert(!EvaluateNatural(c,bad));
     bad=kt; bad.events[0].account=99; assert(!EvaluateNatural(c,bad));
     bad=kt; bad.events[0].guid=99; assert(!EvaluateNatural(c,bad));
     bad=kt; bad.events[0].id=15990; assert(!EvaluateNatural(c,bad));
     bad=kt; bad.events[0].kind=2; assert(!EvaluateNatural(c,bad));
-    bad=kt; bad.events[0].revision=0; assert(!EvaluateNatural(c,bad));
+    bad=kt; bad.events[0].ordinal=0; assert(!EvaluateNatural(c,bad));
     bad=kt; bad.revision=2; bad.events.push_back({10,42,7,0,351019,2});
     assert(!EvaluateNatural(c,bad));
-    bad=both; bad.events[0].revision=2; assert(!EvaluateNatural(c,bad));
+    bad=both; bad.events[0].ordinal=2; assert(!EvaluateNatural(c,bad));
     // Account projection: same account, exact character identity, buyer
     // sentinel, no silent substitution of an unrelated or incomplete row.
     NaturalAccountRow buyer{c,empty};
@@ -91,5 +91,45 @@ int main()
     corrupt=accountRows; corrupt[1].natural.events[0].guid=12;
     assert(!ProjectNaturalAccount(10,42,corrupt));
     assert(!ProjectNaturalAccount(10,42,std::vector<NaturalAccountRow>(257,buyer)));
-    std::cout << "earned authority policy, diagnostic attribution and account projection: PASS\n";
+    // The append ordinal does not double as the authority revision: a
+    // revocation lifecycle must advance the head even if events are unchanged.
+    auto later=kt; later.revision=9;
+    proof=EvaluateNatural(c,later);
+    assert(proof && proof->revision==9 && proof->earnedFinalMask==1);
+    EvidenceRead evidence{c,later,{{1,1,"encounter-a",123}},
+        LegacyEvidence{10,42,7,1,"audit-a",20,100,false}};
+    assert(ValidateEvidenceRead(evidence,10,42,1));
+    assert(!ValidateEvidenceRead(std::nullopt,10,42,1));
+    EvidenceRead absent{c,std::nullopt,{},std::nullopt};
+    assert(ValidateEvidenceRead(absent,10,42,1));
+    assert(!SameEvidenceRead(absent,evidence));
+    assert(SameEvidenceRead(evidence,evidence));
+    auto changed=evidence; changed.natural->revision=10;
+    assert(ValidateEvidenceRead(changed,10,42,1) && !SameEvidenceRead(evidence,changed));
+    // Both natural revisions below the same legacy revision: MAX would miss this.
+    changed=evidence; changed.legacy->revision=21;
+    assert(ValidateEvidenceRead(changed,10,42,1) && !SameEvidenceRead(evidence,changed));
+    changed=evidence; changed.origins[0].key="encounter-b";
+    assert(ValidateEvidenceRead(changed,10,42,1) && !SameEvidenceRead(evidence,changed));
+    changed=evidence; changed.origins[0].observedAt++;
+    assert(!SameEvidenceRead(evidence,changed));
+    changed=evidence; changed.legacy->auditReference="audit-b";
+    assert(!SameEvidenceRead(evidence,changed));
+    changed=evidence; changed.legacy->revoked=true;
+    assert(ValidateEvidenceRead(changed,10,42,1) && !SameEvidenceRead(evidence,changed));
+    changed=evidence; changed.character.markers^=StageBit(1);
+    assert(!SameEvidenceRead(evidence,changed));
+    changed=evidence; changed.origins.clear();
+    assert(!ValidateEvidenceRead(changed,10,42,1));
+    changed=evidence; changed.origins[0].version=2;
+    assert(!ValidateEvidenceRead(changed,10,42,1));
+    changed=evidence; changed.origins[0].ordinal=2;
+    assert(!ValidateEvidenceRead(changed,10,42,1));
+    changed=evidence; changed.origins[0].key.clear();
+    assert(!ValidateEvidenceRead(changed,10,42,1));
+    changed=evidence; changed.natural->revoked=true;
+    assert(!ValidateEvidenceRead(changed,10,42,1));
+    changed=evidence; changed.legacy->account=43;
+    assert(!ValidateEvidenceRead(changed,10,42,1));
+    std::cout << "earned authority policy, account projection and exact evidence read: PASS\n";
 }

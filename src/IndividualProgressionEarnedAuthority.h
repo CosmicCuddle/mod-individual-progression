@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <tuple>
 #include <vector>
 
 namespace IndividualProgressionEarnedAuthority
@@ -70,7 +72,7 @@ namespace IndividualProgressionEarnedAuthority
         U32 guid=0,account=0;
         U8 stage=0,kind=0;
         U32 id=0;
-        U64 revision=0;
+        U64 ordinal=0;
     };
     struct NaturalSnapshot
     {
@@ -80,21 +82,21 @@ namespace IndividualProgressionEarnedAuthority
         std::vector<CertifiedEvent> events;
     };
 
-    // Candidate append-only revision contract: one revision per distinct
-    // canonical event, ordered 1..head. No DB adapter or certification yet.
+    // Event ordinals are contiguous; authority revision is independent and
+    // must advance on all authority state changes. No certification writer yet.
     // A valid empty ledger has no authority, unlike an unavailable read.
     inline std::optional<EarnedAuthority> EvaluateNatural(CurrentCharacter const& c,
         NaturalSnapshot const& s)
     {
         if (!c.active || !c.guid || !c.account || c.guid!=s.guid || c.account!=s.account ||
             c.markers>262143 || c.questRewards>15 || s.revoked ||
-            s.events.size()>18 || s.revision!=s.events.size())
+            s.events.size()>18 || s.revision<s.events.size())
             return std::nullopt;
         U32 bosses=0,quests=0,seenQuestIds=0;
-        U64 revision=0;
+        U64 ordinal=0;
         for (auto const& e:s.events)
         {
-            if (e.guid!=c.guid || e.account!=c.account || e.revision!=++revision ||
+            if (e.guid!=c.guid || e.account!=c.account || e.ordinal!=++ordinal ||
                 !MappedEvent(e.stage,e.kind,e.id) || !(c.markers&StageBit(e.stage)))
                 return std::nullopt;
             if (e.kind==0)
@@ -154,5 +156,99 @@ namespace IndividualProgressionEarnedAuthority
         }
         if (!foundBuyer) return std::nullopt;
         return result;
+    }
+
+    // Read-only candidate adapter input. A missing outer optional denotes an
+    // unavailable/incomplete read; absent individual ledger rows are distinct.
+    // Origin versions must be explicitly approved by the future producer contract.
+    struct OriginIdentity
+    {
+        U64 ordinal=0;
+        U32 version=0;
+        std::string key;
+        U64 observedAt=0;
+    };
+    struct LegacyEvidence
+    {
+        U32 guid=0,account=0;
+        U8 ceiling=0,finalMask=0;
+        std::string auditReference;
+        U64 revision=0,approvedAt=0;
+        bool revoked=false;
+    };
+    struct EvidenceRead
+    {
+        CurrentCharacter character;
+        std::optional<NaturalSnapshot> natural;
+        std::vector<OriginIdentity> origins;
+        std::optional<LegacyEvidence> legacy;
+    };
+
+    // No database caller or certification is implied. A future adapter must
+    // capture all fields in a single consistent read under the agreed owner
+    // guard. Keep both ledgers independently; no MAX/hash or historical import.
+    inline std::optional<EvidenceRead> ValidateEvidenceRead(
+        std::optional<EvidenceRead> const& read,U32 guid,U32 account,U32 approvedOriginVersion)
+    {
+        if (!read || !guid || !account) return std::nullopt;
+        auto const& c=read->character;
+        if (!c.active || c.guid!=guid || c.account!=account ||
+            c.markers>262143 || c.questRewards>15) return std::nullopt;
+        if (read->natural)
+        {
+            auto const& n=*read->natural;
+            if (!n.revision || !EvaluateNatural(c,n) || n.events.size()!=read->origins.size())
+                return std::nullopt;
+            for (std::size_t i=0;i<read->origins.size();++i)
+            {
+                auto const& o=read->origins[i];
+                if (o.ordinal!=n.events[i].ordinal || !approvedOriginVersion ||
+                    o.version!=approvedOriginVersion || o.key.empty() || o.key.size()>128 || !o.observedAt)
+                    return std::nullopt;
+            }
+        }
+        else if (!read->origins.empty()) return std::nullopt;
+        if (read->legacy)
+        {
+            auto const& a=*read->legacy;
+            if (a.guid!=guid || a.account!=account || !a.revision || !a.approvedAt ||
+                a.auditReference.empty() || a.auditReference.size()>128 ||
+                !StageBit(a.ceiling) || a.finalMask>3 ||
+                ((a.finalMask&1) && a.ceiling<7) || ((a.finalMask&2) && a.ceiling<13))
+                return std::nullopt;
+            if (!a.revoked && (!(c.markers&StageBit(a.ceiling)) ||
+                ((a.finalMask&1) && !(c.markers&StageBit(7))) ||
+                ((a.finalMask&2) && !(c.markers&StageBit(13))))) return std::nullopt;
+        }
+        return read;
+    }
+
+    // Exact evidence equality only. The caller still needs the current
+    // reservation/receipt/access checks and an atomic SQL assertion. Never
+    // substitute this detached comparison for the database debit predicate.
+    inline bool SameEvidenceRead(EvidenceRead const& a,EvidenceRead const& b)
+    {
+        auto character=[](CurrentCharacter const& c)
+        { return std::tie(c.guid,c.account,c.markers,c.questRewards,c.active); };
+        if (character(a.character)!=character(b.character) ||
+            bool(a.natural)!=bool(b.natural) || bool(a.legacy)!=bool(b.legacy) ||
+            a.origins.size()!=b.origins.size()) return false;
+        if (a.natural)
+        {
+            auto const& x=*a.natural; auto const& y=*b.natural;
+            if (std::tie(x.guid,x.account,x.revision,x.revoked)!=std::tie(y.guid,y.account,y.revision,y.revoked) ||
+                x.events.size()!=y.events.size()) return false;
+            auto event=[](CertifiedEvent const& e)
+            { return std::tie(e.guid,e.account,e.stage,e.kind,e.id,e.ordinal); };
+            for (std::size_t i=0;i<x.events.size();++i)
+                if (event(x.events[i])!=event(y.events[i])) return false;
+        }
+        auto origin=[](OriginIdentity const& o)
+        { return std::tie(o.ordinal,o.version,o.key,o.observedAt); };
+        for (std::size_t i=0;i<a.origins.size();++i)
+            if (origin(a.origins[i])!=origin(b.origins[i])) return false;
+        auto legacy=[](LegacyEvidence const& e)
+        { return std::tie(e.guid,e.account,e.ceiling,e.finalMask,e.auditReference,e.revision,e.approvedAt,e.revoked); };
+        return !a.legacy || legacy(*a.legacy)==legacy(*b.legacy);
     }
 }
