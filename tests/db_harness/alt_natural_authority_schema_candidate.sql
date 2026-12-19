@@ -1,7 +1,7 @@
--- REVIEW CANDIDATE ONLY: DO NOT EXECUTE.
+-- DISPOSABLE TEST CANDIDATE ONLY. NEVER EXECUTE ON PRODUCTION.
 -- Separate certified natural evidence, CSA-COD-001 / MA2.
--- DEV-00 coordination #61 comment 7873381817 approves design direction only.
--- Not a world/characters updater migration or a fixture registration.
+-- DEV-00 #61 comment 7874656099 authorizes isolated fresh hosted MySQL only.
+-- Not a world/characters updater migration. No production fixture registration.
 -- No backfill, runtime writer, authority grant or historical commissioning.
 -- Requires matching strict InnoDB/CHECK support and reviewed producer proof.
 --
