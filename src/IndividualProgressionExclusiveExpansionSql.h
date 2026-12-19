@@ -403,17 +403,27 @@ namespace IndividualProgressionExclusiveExpansion
             b.purchasedMarkers,b.travelOperation,D::Hex(b.expansionRaw),p.purchaseEpoch);
     }
 
-    inline std::string Settled(Plan const& p)
+    enum class TerminalSlot { Released, Retained };
+
+    inline std::string ActiveSlot(Plan const& p,TerminalSlot slot)
+    {
+        auto const& q=p.quote;
+        return slot==TerminalSlot::Retained
+            ? StringFormat(" AND EXISTS (SELECT 1 FROM ip_alt_active_operation WHERE buyer_guid={} AND operation_id={})",q.buyerGuid,q.operationId)
+            : StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation WHERE buyer_guid={})",q.buyerGuid);
+    }
+
+    inline std::string Settled(Plan const& p,TerminalSlot slot=TerminalSlot::Released)
     {
         Require(p);
         auto const& q=p.quote;
         return OwnerWithoutManagedLease(p)+" AND "+ExactSnapshot(p.after)+" AND "+ExactJournal(p)+
             " AND "+D::ExactNewProvenance(q)+NewMarkersClear(p)+
-            StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation WHERE buyer_guid={})"
-                " AND EXISTS (SELECT 1 FROM ip_alt_resolution WHERE operation_id={} AND buyer_guid={} AND outcome=1"
+            ActiveSlot(p,slot)+
+            StringFormat(" AND EXISTS (SELECT 1 FROM ip_alt_resolution WHERE operation_id={} AND buyer_guid={} AND outcome=1"
                 " AND write_sequence={} AND write_fence={} AND write_token={})"
                 " AND (SELECT COUNT(*) FROM ip_alt_managed_assertion WHERE operation_id={} AND phase IN (60,61,62,63,64,65) AND ok=1)=6",
-                q.buyerGuid,q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p),q.operationId);
+                q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p),q.operationId);
     }
 
     inline std::string OfflineOwner(Plan const& p)
@@ -422,7 +432,8 @@ namespace IndividualProgressionExclusiveExpansion
             p.quote.buyerGuid,p.quote.account);
     }
 
-    inline void AppendSettlement(CharacterDatabaseTransaction& tx,Plan const& p,bool ownerReconciled,bool offlineOnly)
+    inline void AppendSettlement(CharacterDatabaseTransaction& tx,Plan const& p,bool ownerReconciled,bool offlineOnly,
+        TerminalSlot slot=TerminalSlot::Released)
     {
         Require(p);
         if (!tx || !ownerReconciled) throw std::invalid_argument("owner reconciliation required");
@@ -430,10 +441,13 @@ namespace IndividualProgressionExclusiveExpansion
         D::AssertInTransaction(tx,q.operationId,65,Effect(p,false)+(offlineOnly?OfflineOwner(p):""));
         tx->Append(StringFormat("INSERT INTO ip_alt_resolution(operation_id,buyer_guid,outcome,write_sequence,write_fence,write_token)"
             " VALUES ({},{},1,{},{},{})",q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p)));
-        tx->Append(StringFormat("DELETE FROM ip_alt_active_operation WHERE buyer_guid={} AND operation_id={}",
-            q.buyerGuid,q.operationId));
+        if (slot==TerminalSlot::Released)
+            tx->Append(StringFormat("DELETE FROM ip_alt_active_operation WHERE buyer_guid={} AND operation_id={}",
+                q.buyerGuid,q.operationId));
+        // Retained: ROW_COUNT checks the resolution insert; released: the
+        // original exact active-slot delete. Both prove the postimage.
         D::AssertInTransaction(tx,q.operationId,62,"ROW_COUNT()=1 AND "+
-            ExactSnapshot(p.after)+(offlineOnly?OfflineOwner(p):""));
+            ExactSnapshot(p.after)+ActiveSlot(p,slot)+(offlineOnly?OfflineOwner(p):""));
     }
 
     inline CharacterDatabaseTransaction Settlement(Plan const& p,bool ownerReconciled,bool offlineOnly=false)
@@ -741,7 +755,7 @@ namespace IndividualProgressionExclusiveExpansion
     // dispatcher and the future protected writer dispatcher. No builder
     // submits SQL or establishes writer ownership. Hold is the existing
     // phase-59 journal and active slot, NOT another reservation or ledger.
-    enum class OfflineStep { Hold, SettleDebit, Cancel };
+    enum class OfflineStep { Hold, SettleDebit, Cancel, ReleaseHold };
 
     struct OfflineStepSql
     {
@@ -761,19 +775,32 @@ namespace IndividualProgressionExclusiveExpansion
             ReserveOffline(p,guard),ReservedBefore(p)};
     }
 
-    inline OfflineStepSql BuildOfflineDebit(Plan const& p,ReferenceSelectionGuard const* guard=nullptr)
+    // Phase 59 plus all six exact debit/settlement phases are required
+    // on the retained lane, distinguishing it from old non-reserved effects.
+    inline std::string ReservedTerminalProof(Plan const& p,TerminalSlot slot)
+    {
+        return Settled(p,slot)+OfflineOwner(p)+StringFormat(
+            " AND (SELECT COUNT(*) FROM ip_alt_managed_assertion WHERE operation_id={})=7"
+            " AND EXISTS (SELECT 1 FROM ip_alt_managed_assertion WHERE operation_id={} AND phase=59 AND ok=1)",
+            p.quote.operationId,p.quote.operationId);
+    }
+
+    inline OfflineStepSql BuildOfflineDebit(Plan const& p,ReferenceSelectionGuard const* guard=nullptr,
+        TerminalSlot slot=TerminalSlot::Released)
     {
         Require(p);
         auto tx=Build(p,true,true,guard);
-        AppendSettlement(tx,p,true,true);
+        AppendSettlement(tx,p,true,true,slot);
         return {OfflineStep::SettleDebit,p.quote.buyerGuid,p.quote.operationId,
-            ReservedAtConfirmation(p)+ExactReferenceSelection(p,guard),tx,Settled(p)+OfflineOwner(p)};
+            ReservedAtConfirmation(p)+ExactReferenceSelection(p,guard),tx,
+            slot==TerminalSlot::Retained?ReservedTerminalProof(p,slot):Settled(p)+OfflineOwner(p)};
     }
 
     // Existing development-only dispatcher. The caller still has to
     // establish detached writer coverage; this is not the new fence API.
     inline Result SubmitExclusiveOfflineStep(OfflineStepSql const& step)
     {
+        if (step.step==OfflineStep::ReleaseHold) return Result::PreconditionRejected;
         return CharacterDatabase.TryExclusiveIdleTransactionOnce(
             step.precondition,step.transaction,step.proof);
     }
@@ -792,25 +819,25 @@ namespace IndividualProgressionExclusiveExpansion
         return SubmitExclusiveOfflineStep(BuildOfflineDebit(p,guard));
     }
 
-    inline std::string CancelledBeforeDebit(Plan const& p)
+    inline std::string CancelledBeforeDebit(Plan const& p,TerminalSlot slot=TerminalSlot::Released)
     {
         Require(p);
         auto const& q=p.quote;
         return OwnerWithoutManagedLease(p)+" AND "+ExactSnapshot(p.before)+OfflineOwner(p)+" AND "+ExactJournal(p)+
-            StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation WHERE buyer_guid={})"
-                " AND EXISTS (SELECT 1 FROM ip_alt_resolution WHERE operation_id={} AND buyer_guid={} AND outcome=2"
+            ActiveSlot(p,slot)+
+            StringFormat(" AND EXISTS (SELECT 1 FROM ip_alt_resolution WHERE operation_id={} AND buyer_guid={} AND outcome=2"
                 " AND write_sequence={} AND write_fence={} AND write_token={})"
                 " AND (SELECT COUNT(*) FROM ip_alt_managed_assertion WHERE operation_id={})=2"
                 " AND (SELECT COUNT(*) FROM ip_alt_managed_assertion WHERE operation_id={} AND phase IN (58,59) AND ok=1)=2"
                 " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone WHERE operation_id={})"
                 " AND NOT EXISTS (SELECT 1 FROM ip_alt_travel WHERE operation_id={})",
-                q.buyerGuid,q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p),
+                q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p),
                 q.operationId,q.operationId,q.operationId,q.operationId);
     }
 
     // Explicit cancellation only, never automatic retry/refund. Requires
     // unchanged preimage and absence of every debit assertion.
-    inline OfflineStepSql BuildOfflineCancel(Plan const& p)
+    inline OfflineStepSql BuildOfflineCancel(Plan const& p,TerminalSlot slot=TerminalSlot::Released)
     {
         Require(p);
         auto const& q=p.quote;
@@ -818,10 +845,31 @@ namespace IndividualProgressionExclusiveExpansion
         AssertReservationPhase(tx,q.operationId,58,true,ReservedBefore(p,false));
         tx->Append(StringFormat("INSERT INTO ip_alt_resolution(operation_id,buyer_guid,outcome,write_sequence,write_fence,write_token)"
             " VALUES ({},{},2,{},{},{})",q.operationId,q.buyerGuid,q.stateVersion,q.sessionEpoch,TokenSql(p)));
+        if (slot==TerminalSlot::Released)
+            tx->Append(StringFormat("DELETE FROM ip_alt_active_operation WHERE buyer_guid={} AND operation_id={}",
+                q.buyerGuid,q.operationId));
+        return {OfflineStep::Cancel,q.buyerGuid,q.operationId,
+            ReservedBefore(p),tx,CancelledBeforeDebit(p,slot)};
+    }
+
+    // This builder is ONLY for the protected successor-admission API.
+    // No raw dispatcher, automatic startup release or second debit.
+    enum class RetainedOutcome { Paid, Cancelled };
+    inline OfflineStepSql BuildRetainedRelease(Plan const& p,RetainedOutcome outcome)
+    {
+        Require(p);
+        auto const& q=p.quote;
+        if (outcome!=RetainedOutcome::Paid && outcome!=RetainedOutcome::Cancelled)
+            throw std::invalid_argument("invalid retained resolution");
+        auto proof=[&](TerminalSlot slot)
+        {
+            return outcome==RetainedOutcome::Paid?ReservedTerminalProof(p,slot):CancelledBeforeDebit(p,slot);
+        };
+        auto tx=CharacterDatabase.BeginTransaction();
         tx->Append(StringFormat("DELETE FROM ip_alt_active_operation WHERE buyer_guid={} AND operation_id={}",
             q.buyerGuid,q.operationId));
-        return {OfflineStep::Cancel,q.buyerGuid,q.operationId,
-            ReservedBefore(p),tx,CancelledBeforeDebit(p)};
+        return {OfflineStep::ReleaseHold,q.buyerGuid,q.operationId,
+            proof(TerminalSlot::Retained),tx,proof(TerminalSlot::Released)};
     }
 
     inline Result CancelOfflineReservation(Plan const& p,bool detachedAndFenced)
