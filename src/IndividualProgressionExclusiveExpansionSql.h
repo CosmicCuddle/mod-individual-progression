@@ -449,7 +449,7 @@ namespace IndividualProgressionExclusiveExpansion
     // across BOTH reads and subsequent recovery. Never interpret nullopt as
     // proof of no operation, no debit, or permission to admit a character.
     // No mutation, refund, entitlement grant, or slot release occurs here.
-    enum class RecoveryKind { Expansion, Travel, Vanilla };
+    enum class RecoveryKind { Expansion, Travel, Vanilla, Any };
 
     inline std::optional<Plan> ReadPendingJournal(uint32 guid,uint32 account,RecoveryKind kind)
     {
@@ -473,9 +473,10 @@ namespace IndividualProgressionExclusiveExpansion
             f[8].Get<uint32>(),f[9].Get<uint64>(),f[10].Get<uint64>(),
             f[11].Get<uint64>(),f[12].Get<uint32>()};
         if (q.buyerGuid!=guid || q.account!=account || !P::ValidPriceAndShape(q) ||
-            (kind==RecoveryKind::Travel ? q.service!=P::Service::Travel :
-                kind==RecoveryKind::Vanilla ? !Vanilla(q.service) :
-                (q.service!=P::Service::Tbc && q.service!=P::Service::Wrath)))
+            (kind!=RecoveryKind::Any &&
+                (kind==RecoveryKind::Travel ? q.service!=P::Service::Travel :
+                    kind==RecoveryKind::Vanilla ? !Vanilla(q.service) :
+                    (q.service!=P::Service::Tbc && q.service!=P::Service::Wrath))))
             return std::nullopt;
         P::Snapshot before{guid,account,f[13].Get<uint32>(),f[14].Get<uint32>(),
             f[15].Get<uint32>(),f[16].Get<uint64>(),true,f[17].Get<std::string>()};
@@ -510,6 +511,38 @@ namespace IndividualProgressionExclusiveExpansion
             proof->Fetch()[0].Get<uint32>()!=1)
             return std::nullopt;
         return plan;
+    }
+
+    // Read-only startup diagnostics for the existing exclusive SQL lanes.
+    // Not an admission decision or authority to settle/cancel. Even a
+    // classified result requires external writer exclusion and revalidation
+    // in a separate, explicitly authorized recovery transaction.
+    enum class OfflineRecoveryState { Unverified, UnpaidReservation, CommittedEffect };
+
+    struct OfflineRecoveryInspection
+    {
+        OfflineRecoveryState state=OfflineRecoveryState::Unverified;
+        std::optional<Plan> plan;
+    };
+
+    inline OfflineRecoveryInspection InspectOfflineRecovery(uint32 guid,uint32 account)
+    {
+        auto plan=ReadPendingJournal(guid,account,RecoveryKind::Any);
+        if (!plan) return {};
+        // Both mutually exclusive proofs are evaluated on the same
+        // database read. Missing/error/online/changed/unknown state
+        // remains Unverified, including a missing active operation.
+        auto row=CharacterDatabase.Query("SELECT IF(({}),1,0),IF(({}),1,0)",
+            ReservedBefore(*plan),Effect(*plan)+OfflineOwner(*plan));
+        if (!row || row->GetRowCount()!=1) return {};
+        auto* fields=row->Fetch();
+        if (fields[0].IsNull() || fields[1].IsNull()) return {};
+        auto unpaid=fields[0].Get<uint32>(), committed=fields[1].Get<uint32>();
+        if (unpaid==1 && committed==0)
+            return {OfflineRecoveryState::UnpaidReservation,std::move(plan)};
+        if (unpaid==0 && committed==1)
+            return {OfflineRecoveryState::CommittedEffect,std::move(plan)};
+        return {};
     }
 
     inline std::optional<Plan> ReadPendingCommittedExpansion(uint32 guid,uint32 account)
