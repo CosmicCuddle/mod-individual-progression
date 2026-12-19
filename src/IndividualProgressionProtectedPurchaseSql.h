@@ -14,7 +14,8 @@ namespace IndividualProgressionProtectedPurchase
     // must have verified final save, detachment and owner identity.
     // Begin additionally requires the actual retired Core load epoch.
     // Never call the old exclusive dispatcher as a fallback.
-    inline Delivery Deliver(X::Plan const& plan,X::ReferenceSelectionGuard const* guard=nullptr)
+    inline Delivery Deliver(X::Plan const& plan,X::ReferenceSelectionGuard const* guard=nullptr,
+        X::EarnedAssertion const* evidence=nullptr)
     {
         if (!X::Valid(plan)) return Delivery::Refused;
         auto const guid=plan.quote.buyerGuid;
@@ -34,12 +35,12 @@ namespace IndividualProgressionProtectedPurchase
         };
         try
         {
-            auto held=submit(X::BuildOfflineHold(plan,guard),F::Step::Hold);
+            auto held=submit(X::BuildOfflineHold(plan,guard,evidence),F::Step::Hold);
             if (held==Result::Uncertain) return Delivery::Uncertain;
             if (held!=Result::VerifiedCommit)
                 return finish(held==Result::Busy?Delivery::BusyBeforeReservation:Delivery::Refused);
             F::StepAuthorization refusal=F::StepAuthorization::Authorized;
-            auto paid=submit(X::BuildOfflineDebit(plan,guard,X::TerminalSlot::Retained),
+            auto paid=submit(X::BuildOfflineDebit(plan,guard,X::TerminalSlot::Retained,evidence),
                 F::Step::SettleDebit,&refusal);
             if (paid==Result::VerifiedCommit) return finish(Delivery::Settled);
             if (paid==Result::Uncertain || refusal==F::StepAuthorization::Uncertain)

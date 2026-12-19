@@ -6,6 +6,7 @@
 #pragma once
 #include "IndividualProgressionManagedPurchaseSql.h"
 #include "IndividualProgressionExpansionPurchasePreparation.h"
+#include "IndividualProgressionEarnedDebitAssertion.h"
 #include <vector>
 
 namespace IndividualProgressionExclusiveExpansion
@@ -326,11 +327,21 @@ namespace IndividualProgressionExclusiveExpansion
                 "COUNT(*)=1 AND COALESCE(SUM(phase=59 AND ok=1),0)=1":"COUNT(*)=0",operation));
     }
 
-    inline CharacterDatabaseTransaction ReserveOffline(Plan const& p,ReferenceSelectionGuard const* guard=nullptr)
+    using EarnedAssertion=IndividualProgressionEarnedAuthority::EvidencePredicate::BoundAssertion;
+    inline std::string ExactEarnedEvidence(Plan const& p,EarnedAssertion const* evidence)
+    {
+        if (!evidence) return ""; // existing legacy-only callers; not a natural grant
+        auto const& q=p.quote;
+        bool const single=q.service==P::Service::Tbc || q.service==P::Service::Wrath;
+        return evidence->For(q.operationId,q.buyerGuid,q.account,single);
+    }
+
+    inline CharacterDatabaseTransaction ReserveOffline(Plan const& p,ReferenceSelectionGuard const* guard=nullptr,
+        EarnedAssertion const* evidence=nullptr)
     {
         Require(p);
         auto tx=CharacterDatabase.BeginTransaction();
-        AssertReservationPhase(tx,p.quote.operationId,59,false,Fresh(p,false)+OfflineOwner(p)+ExactReferenceSelection(p,guard));
+        AssertReservationPhase(tx,p.quote.operationId,59,false,Fresh(p,false)+OfflineOwner(p)+ExactReferenceSelection(p,guard)+ExactEarnedEvidence(p,evidence));
         AppendJournal(tx,p);
         return tx;
     }
@@ -342,14 +353,15 @@ namespace IndividualProgressionExclusiveExpansion
     }
 
     inline CharacterDatabaseTransaction Build(Plan const& p,bool offlineOnly=false,bool preReserved=false,
-        ReferenceSelectionGuard const* guard=nullptr)
+        ReferenceSelectionGuard const* guard=nullptr,EarnedAssertion const* evidence=nullptr)
     {
         Require(p);
+        if (evidence && !preReserved) throw std::invalid_argument("earned evidence requires reserved purchase");
         if (preReserved && !offlineOnly) throw std::invalid_argument("reserved purchase must be offline");
         auto const& q=p.quote;
         auto tx=CharacterDatabase.BeginTransaction();
         if (preReserved)
-            AssertReservationPhase(tx,q.operationId,60,true,ReservedAtConfirmation(p,false)+ExactReferenceSelection(p,guard));
+            AssertReservationPhase(tx,q.operationId,60,true,ReservedAtConfirmation(p,false)+ExactReferenceSelection(p,guard)+ExactEarnedEvidence(p,evidence));
         else
             D::AssertInTransaction(tx,q.operationId,60,Fresh(p,false)+(offlineOnly?OfflineOwner(p):""));
         if (!preReserved) AppendJournal(tx,p);
@@ -767,12 +779,13 @@ namespace IndividualProgressionExclusiveExpansion
         std::string proof;
     };
 
-    inline OfflineStepSql BuildOfflineHold(Plan const& p,ReferenceSelectionGuard const* guard=nullptr)
+    inline OfflineStepSql BuildOfflineHold(Plan const& p,ReferenceSelectionGuard const* guard=nullptr,
+        EarnedAssertion const* evidence=nullptr)
     {
         Require(p);
         return {OfflineStep::Hold,p.quote.buyerGuid,p.quote.operationId,
-            Fresh(p)+OfflineOwner(p)+ExactReferenceSelection(p,guard),
-            ReserveOffline(p,guard),ReservedBefore(p)};
+            Fresh(p)+OfflineOwner(p)+ExactReferenceSelection(p,guard)+ExactEarnedEvidence(p,evidence),
+            ReserveOffline(p,guard,evidence),ReservedBefore(p)};
     }
 
     // Phase 59 plus all six exact debit/settlement phases are required
@@ -786,13 +799,13 @@ namespace IndividualProgressionExclusiveExpansion
     }
 
     inline OfflineStepSql BuildOfflineDebit(Plan const& p,ReferenceSelectionGuard const* guard=nullptr,
-        TerminalSlot slot=TerminalSlot::Released)
+        TerminalSlot slot=TerminalSlot::Released,EarnedAssertion const* evidence=nullptr)
     {
         Require(p);
-        auto tx=Build(p,true,true,guard);
+        auto tx=Build(p,true,true,guard,evidence);
         AppendSettlement(tx,p,true,true,slot);
         return {OfflineStep::SettleDebit,p.quote.buyerGuid,p.quote.operationId,
-            ReservedAtConfirmation(p)+ExactReferenceSelection(p,guard),tx,
+            ReservedAtConfirmation(p)+ExactReferenceSelection(p,guard)+ExactEarnedEvidence(p,evidence),tx,
             slot==TerminalSlot::Retained?ReservedTerminalProof(p,slot):Settled(p)+OfflineOwner(p)};
     }
 

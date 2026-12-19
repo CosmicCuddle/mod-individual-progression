@@ -4,6 +4,7 @@
 // to debit: use only under the reviewed reservation/atomic debit boundary.
 #pragma once
 #include "IndividualProgressionEarnedAuthorityReadSql.h"
+#include "IndividualProgressionEarnedDebitAssertion.h"
 
 namespace IndividualProgressionEarnedAuthority::EvidencePredicate
 {
@@ -105,5 +106,14 @@ namespace IndividualProgressionEarnedAuthority::EvidencePredicate
         return "(SELECT COUNT(*)="+size+" AND COUNT(DISTINCT ev.c0,COALESCE(ev.c10,'0'))="+size+
             " AND COALESCE(SUM(CASE WHEN ("+matches+") THEN 1 ELSE 0 END),0)="+size+
             " FROM ("+R::Select(account,single?buyer:0)+") AS ev("+aliases+"))";
+    }
+    // No raw caller-supplied SQL can enter the bound assertion object.
+    inline std::optional<BoundAssertion> Bind(U64 operation,U32 buyer,U32 account,U32 approvedVersion,
+        std::vector<EvidenceRead> const& snapshot,bool single)
+    {
+        if (!operation) return std::nullopt;
+        auto exact=Exact(buyer,account,approvedVersion,snapshot,single);
+        if (!exact) return std::nullopt;
+        return BoundAssertion(operation,buyer,account,single,std::move(*exact));
     }
 }
