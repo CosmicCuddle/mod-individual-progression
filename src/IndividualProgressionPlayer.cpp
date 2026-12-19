@@ -3,6 +3,8 @@
 #include "IndividualProgressionGroupPolicy.h"
 #include "IndividualProgressionF14LoginPolicy.h"
 #include <algorithm>
+#include <limits>
+#include <cmath>
 // Optional Playerbots dependency: the original IP fork can build without it.
 #if __has_include("../../mod-playerbots/src/Bot/RandomPlayerbotMgr.h")
 #include "../../mod-playerbots/src/Bot/RandomPlayerbotMgr.h"
@@ -704,6 +706,34 @@ public:
         return true;
     }
 
+#if defined(COSMIC_PERSONAL_CAP_QUEST_MONEY_API_VERSION) && COSMIC_PERSONAL_CAP_QUEST_MONEY_API_VERSION >= 1
+    uint32 GetPlayerPersonalCapQuestMoney(Player* player, Quest const* quest) override
+    {
+        // Preserve the established IP 6 copper per adjusted quest XP
+        // formula. Core calls only before an ordinary XP award; native
+        // global-cap conversion or another money-instead-of-XP hook wins.
+        if (!player || !quest || !player->IsInWorld() || !player->GetSession() ||
+            !sIndividualProgression->enabled || !sIndividualProgression->questMoneyAtLevelCap ||
+            !sIndividualProgression->isNormalAccount(player) || sIndividualProgression->isExcludedAccount(player) ||
+            !sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false))
+            return 0;
+        uint8 const level=player->GetLevel();
+        if (!((level==60 && !sIndividualProgression->hasPassedProgression(player,PROGRESSION_PRE_TBC)) ||
+            (level==70 && !sIndividualProgression->hasPassedProgression(player,PROGRESSION_TBC_TIER_5))))
+            return 0;
+        uint32 const questLvl=quest->GetQuestLevel()==-1?level:quest->GetQuestLevel();
+        uint32 const original=quest->XPValue(questLvl);
+        double xp=original;
+        if (sIndividualProgression->questXpFix && sIndividualProgression->questXpMap.count(quest->GetQuestId()))
+            xp=sIndividualProgression->questXpMap[quest->GetQuestId()];
+        if (original && level!=questLvl)
+            xp=std::trunc(xp*quest->XPValue(level)/original);
+        double const copper=xp*6*COPPER*sWorld->getRate(RATE_REWARD_BONUS_MONEY);
+        if (!std::isfinite(copper) || copper<=0) return 0;
+        return static_cast<uint32>(std::min(copper,double(std::numeric_limits<int32>::max())));
+    }
+#endif
+
     void OnPlayerCompleteQuest(Player* player, Quest const* quest) override
     {
         if (!player || !player->IsInWorld() || !quest || !sIndividualProgression->enabled)
@@ -712,7 +742,13 @@ public:
         if (!sIndividualProgression->isNormalAccount(player))
             return;
 
-        if (sIndividualProgression->questMoneyAtLevelCap)
+        if (sIndividualProgression->questMoneyAtLevelCap
+#if defined(COSMIC_PERSONAL_CAP_QUEST_MONEY_API_VERSION) && COSMIC_PERSONAL_CAP_QUEST_MONEY_API_VERSION >= 1
+            // Matched optional Core already evaluates this before the
+            // reward and saves it in the normal quest transaction.
+            && !sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false)
+#endif
+        )
         {
             int32 moneyRew = 0;
             int32 XPValue = 0;
