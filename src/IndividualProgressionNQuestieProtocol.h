@@ -73,6 +73,17 @@ struct State
     bool enabled;
 };
 
+inline bool SameState(State const& a, State const& b)
+{
+    return a.raw == b.raw && a.effective == b.effective && a.limit == b.limit && a.enabled == b.enabled;
+}
+
+inline std::optional<std::string> BuildHint(std::string_view token, std::string_view name)
+{
+    if (!ValidToken(token) || !ValidName(name)) return std::nullopt;
+    return std::string(Prefix) + "\tH\t" + std::string(token) + "\t" + std::string(name);
+}
+
 inline std::optional<std::string> BuildReply(Request const& request, std::string_view name, State state)
 {
     if (!ValidToken(request.token) || request.number == 0 || request.number > MaxRequest ||

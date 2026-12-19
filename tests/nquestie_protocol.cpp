@@ -27,6 +27,15 @@ int main()
     check(!BuildReply(*q,"",{0,0,0,true}));
     check(!BuildReply(*q,std::string(49,'x'),{0,0,0,true}));
     check(!BuildReply(Request{token,0},"Test",{0,0,0,true}));
+    check(BuildHint(token,"Test")=="NQIP1\tH\t"+token+"\tTest");
+    check(!BuildHint("invalid","Test"));
+    check(!BuildHint(token,"Bad\tName"));
+    check(!ParseRequest(*BuildHint(token,"Test")));
+    check(SameState({0,0,0,true},{0,0,0,true}));
+    check(!SameState({0,0,0,true},{1,0,0,true}));
+    check(!SameState({13,12,0,true},{13,13,0,true}));
+    check(!SameState({13,12,0,true},{13,12,7,true}));
+    check(!SameState({13,12,0,true},{13,12,0,false}));
     RateGate gate;
     check(!gate.Allow(0,100));check(gate.Allow(1,100));check(!gate.Allow(1,101));
     check(!gate.Allow(1,99));check(gate.Allow(1,102));check(gate.Allow(2,102));
