@@ -173,6 +173,6 @@ CREATE TABLE ip_alt_natural_event (
         REFERENCES ip_alt_trusted_attempt(attempt_id,character_guid,account_id,generation,allocation_domain,occurrence_sequence,stage,event_kind,event_id),
     CHECK (ordinal BETWEEN 1 AND 18 AND stage BETWEEN 1 AND 18 AND event_kind IN (0,1) AND event_id>0),
     CHECK (origin_version=1 AND observed_at>0 AND OCTET_LENGTH(origin_key)=26),
-    CHECK (HEX(origin_key)=CONCAT('49504E31',LPAD(HEX(allocation_domain),16,'0'),
-        LPAD(HEX(occurrence_sequence),16,'0'),LPAD(HEX(event_kind),2,'0'),LPAD(HEX(stage),2,'0'),LPAD(HEX(event_id),8,'0')))
+    CHECK (CAST(HEX(origin_key) AS BINARY)=CAST(CONCAT('49504E31',LPAD(HEX(allocation_domain),16,'0'),
+        LPAD(HEX(occurrence_sequence),16,'0'),LPAD(HEX(event_kind),2,'0'),LPAD(HEX(stage),2,'0'),LPAD(HEX(event_id),8,'0')) AS BINARY))
 ) ENGINE=InnoDB;
