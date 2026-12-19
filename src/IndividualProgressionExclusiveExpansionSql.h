@@ -6,6 +6,7 @@
 #pragma once
 #include "IndividualProgressionManagedPurchaseSql.h"
 #include "IndividualProgressionExpansionPurchasePreparation.h"
+#include <vector>
 
 namespace IndividualProgressionExclusiveExpansion
 {
@@ -103,6 +104,137 @@ namespace IndividualProgressionExclusiveExpansion
             q.buyerGuid,q.referenceVersion,q.referenceGuid);
     }
 
+    // A detached, exact snapshot of legacy reference candidates. No new
+    // earned authority is inferred here. DEV-04 can replace the candidate
+    // source when that separate contract is approved and integrated.
+    struct ReferenceCandidate
+    {
+        uint32 guid;
+        uint8 ceiling;
+        uint64 revision;
+        uint32 raw;
+        std::optional<std::string> receipt;
+    };
+    struct ReferenceSelectionGuard
+    {
+        uint32 buyer,account;
+        uint8 mode;
+        uint64 preferenceRevision;
+        std::vector<ReferenceCandidate> candidates;
+    };
+    inline std::string ReferenceRawStageSql()
+    {
+        return "(SELECT COALESCE(MAX(q.quest-66000),0) FROM character_queststatus_rewarded q"
+               " WHERE q.guid=c.guid AND q.active=1 AND q.quest BETWEEN 66001 AND 66018)";
+    }
+    inline std::string ReferenceCandidateSource(uint32 buyer,uint32 account)
+    {
+        return StringFormat(" FROM characters c JOIN ip_alt_legacy_authorization a ON a.character_guid=c.guid"
+            " LEFT JOIN character_settings s ON s.guid=c.guid AND BINARY s.source=BINARY 'ip_paid_expansion'"
+            " WHERE c.account={} AND c.guid<>{} AND ({})",account,buyer,LegacyAuthorizationPredicate());
+    }
+    inline std::optional<ReferenceSelectionGuard> CaptureReferenceSelection(Plan const& p,
+        uint64 expectedAuthorityRevision,uint8 progressionLimit)
+    {
+        namespace R=IndividualProgressionReceiptPolicy;
+        auto const& q=p.quote;
+        if (!Valid(p) || (!Vanilla(q.service) && q.service!=P::Service::Travel) ||
+            !expectedAuthorityRevision) return std::nullopt;
+        auto preference=CharacterDatabase.Query("SELECT mode,reference_guid,revision FROM ip_alt_reference"
+            " WHERE buyer_guid={}",q.buyerGuid);
+        if (!preference || preference->GetRowCount()!=1) return std::nullopt;
+        auto* f=preference->Fetch();
+        if (f[0].IsNull() || f[2].IsNull()) return std::nullopt;
+        uint8 mode=f[0].Get<uint8>();
+        if (f[2].Get<uint64>()!=q.referenceVersion || q.referenceVersion==0 ||
+            (mode!=0 && mode!=1) ||
+            (mode==0 && !f[1].IsNull()) ||
+            (mode==1 && (f[1].IsNull() || f[1].Get<uint32>()!=q.referenceGuid)))
+            return std::nullopt;
+        auto rows=CharacterDatabase.Query("SELECT c.guid,a.ceiling,a.revision,{},s.data{} ORDER BY c.guid LIMIT 257",
+            ReferenceRawStageSql(),ReferenceCandidateSource(q.buyerGuid,q.account));
+        // The online reader's sentinel occupies one of its 256 rows.
+        if (!rows || rows->GetRowCount()>255) return std::nullopt;
+        ReferenceSelectionGuard guard{q.buyerGuid,q.account,mode,q.referenceVersion,{}};
+        uint32 chosen=0;
+        uint8 highest=0;
+        uint64 revision=0;
+        do
+        {
+            auto* v=rows->Fetch();
+            for (unsigned i=0;i<4;++i) if (v[i].IsNull()) return std::nullopt;
+            ReferenceCandidate row{v[0].Get<uint32>(),v[1].Get<uint8>(),v[2].Get<uint64>(),
+                v[3].Get<uint32>(),std::nullopt};
+            if (!row.guid || row.guid==q.buyerGuid || !row.ceiling || row.ceiling>18 ||
+                !row.revision || row.raw<row.ceiling || row.raw>18 ||
+                (!guard.candidates.empty() && guard.candidates.back().guid>=row.guid))
+                return std::nullopt;
+            if (!v[4].IsNull())
+            {
+                row.receipt=v[4].Get<std::string>();
+                if (row.receipt->size()>128) return std::nullopt;
+                auto receipt=R::DecodeRaw(*row.receipt,true);
+                if (receipt)
+                {
+                    uint8 effective=IndividualProgressionExpansionPolicy::EffectiveAccountStage(
+                        static_cast<uint8>(row.raw),receipt.ledger.fields[R::WrathFlag]!=R::FlagNone);
+                    uint8 eligible=std::min(row.ceiling,effective);
+                    // Rows sorted by GUID: first highest wins ties.
+                    if (eligible && ((mode==0 && eligible>highest) ||
+                        (mode==1 && row.guid==q.referenceGuid)))
+                    {
+                        chosen=row.guid; highest=eligible; revision=row.revision;
+                    }
+                }
+            }
+            guard.candidates.push_back(std::move(row));
+        } while (rows->NextRow());
+        uint8 ceiling=q.service==P::Service::Travel?highest:std::min<uint8>(highest,7);
+        if (Vanilla(q.service) && progressionLimit && progressionLimit<ceiling)
+            ceiling=progressionLimit;
+        if (chosen!=q.referenceGuid || revision!=expectedAuthorityRevision || ceiling!=q.ceiling)
+            return std::nullopt;
+        return guard;
+    }
+
+    // Compare the entire candidate input set under both exclusive SQL
+    // preconditions and the transaction's phase assertions. COUNT plus
+    // exact per-GUID matches detects additions/removals and changes in
+    // eligibility inputs, including a newly higher automatic reference.
+    // No client SQL and no new ledger; cancellation/recovery do not depend
+    // on the current reference because no new debit is made there.
+    inline std::string ExactReferenceSelection(Plan const& p,ReferenceSelectionGuard const* guard)
+    {
+        if (!guard) return ""; // legacy isolated callers; runtime supplies a guard
+        auto const& q=p.quote;
+        if ((!Vanilla(q.service) && q.service!=P::Service::Travel) ||
+            guard->buyer!=q.buyerGuid || guard->account!=q.account ||
+            guard->preferenceRevision!=q.referenceVersion || guard->mode>1 ||
+            guard->candidates.empty() || guard->candidates.size()>255)
+            return " AND 0";
+        auto source=ReferenceCandidateSource(q.buyerGuid,q.account);
+        auto predicate=StringFormat(" AND EXISTS (SELECT 1 FROM ip_alt_reference WHERE buyer_guid={}"
+            " AND revision={} AND mode={} AND {}) AND (SELECT COUNT(*){})={}",
+            q.buyerGuid,q.referenceVersion,static_cast<unsigned>(guard->mode),
+            guard->mode==0?"reference_guid IS NULL":StringFormat("reference_guid={}",q.referenceGuid),
+            source,guard->candidates.size());
+        uint32 prior=0;
+        bool selected=false;
+        for (auto const& row:guard->candidates)
+        {
+            if (row.guid<=prior || row.guid==q.buyerGuid || !row.revision ||
+                !row.ceiling || row.ceiling>18 || row.raw<row.ceiling || row.raw>18 ||
+                (row.receipt && row.receipt->size()>128)) return " AND 0";
+            prior=row.guid;
+            selected|=row.guid==q.referenceGuid;
+            predicate+=StringFormat(" AND EXISTS (SELECT 1{} AND c.guid={} AND a.ceiling={}"
+                " AND a.revision={} AND {}={} AND {})",source,row.guid,
+                static_cast<unsigned>(row.ceiling),row.revision,ReferenceRawStageSql(),row.raw,
+                row.receipt?StringFormat("HEX(s.data)='{}'",D::Hex(*row.receipt)):"s.data IS NULL");
+        }
+        return selected?predicate:" AND 0";
+    }
+
     // Hidden marker quests only. Never convert a quest in progress into
     // a purchased reward or alter ordinary attunement quest history.
     inline std::string NewMarkersClear(Plan const& p)
@@ -194,11 +326,11 @@ namespace IndividualProgressionExclusiveExpansion
                 "COUNT(*)=1 AND COALESCE(SUM(phase=59 AND ok=1),0)=1":"COUNT(*)=0",operation));
     }
 
-    inline CharacterDatabaseTransaction ReserveOffline(Plan const& p)
+    inline CharacterDatabaseTransaction ReserveOffline(Plan const& p,ReferenceSelectionGuard const* guard=nullptr)
     {
         Require(p);
         auto tx=CharacterDatabase.BeginTransaction();
-        AssertReservationPhase(tx,p.quote.operationId,59,false,Fresh(p,false)+OfflineOwner(p));
+        AssertReservationPhase(tx,p.quote.operationId,59,false,Fresh(p,false)+OfflineOwner(p)+ExactReferenceSelection(p,guard));
         AppendJournal(tx,p);
         return tx;
     }
@@ -209,14 +341,15 @@ namespace IndividualProgressionExclusiveExpansion
             ExpansionAtConfirmation(p,p.quote.operationId)+NewMarkersClear(p);
     }
 
-    inline CharacterDatabaseTransaction Build(Plan const& p,bool offlineOnly=false,bool preReserved=false)
+    inline CharacterDatabaseTransaction Build(Plan const& p,bool offlineOnly=false,bool preReserved=false,
+        ReferenceSelectionGuard const* guard=nullptr)
     {
         Require(p);
         if (preReserved && !offlineOnly) throw std::invalid_argument("reserved purchase must be offline");
         auto const& q=p.quote;
         auto tx=CharacterDatabase.BeginTransaction();
         if (preReserved)
-            AssertReservationPhase(tx,q.operationId,60,true,ReservedAtConfirmation(p,false));
+            AssertReservationPhase(tx,q.operationId,60,true,ReservedAtConfirmation(p,false)+ExactReferenceSelection(p,guard));
         else
             D::AssertInTransaction(tx,q.operationId,60,Fresh(p,false)+(offlineOnly?OfflineOwner(p):""));
         if (!preReserved) AppendJournal(tx,p);
@@ -573,20 +706,20 @@ namespace IndividualProgressionExclusiveExpansion
 
     // Reserve while detached, before debit. Unknown outcomes must not
     // retry or auto-charge; a committed hold prevents a fresh login.
-    inline Result SubmitOfflineReservation(Plan const& p,bool detachedAndFenced)
+    inline Result SubmitOfflineReservation(Plan const& p,bool detachedAndFenced,ReferenceSelectionGuard const* guard=nullptr)
     {
         if (!detachedAndFenced || !Valid(p)) return Result::PreconditionRejected;
         return CharacterDatabase.TryExclusiveIdleTransactionOnce(
-            Fresh(p)+OfflineOwner(p),ReserveOffline(p),ReservedBefore(p));
+            Fresh(p)+OfflineOwner(p)+ExactReferenceSelection(p,guard),ReserveOffline(p,guard),ReservedBefore(p));
     }
 
-    inline Result SubmitReservedAndSettleOffline(Plan const& p,bool detachedAndFenced)
+    inline Result SubmitReservedAndSettleOffline(Plan const& p,bool detachedAndFenced,ReferenceSelectionGuard const* guard=nullptr)
     {
         if (!detachedAndFenced || !Valid(p)) return Result::PreconditionRejected;
-        auto tx=Build(p,true,true);
+        auto tx=Build(p,true,true,guard);
         AppendSettlement(tx,p,true,true);
         return CharacterDatabase.TryExclusiveIdleTransactionOnce(
-            ReservedAtConfirmation(p),tx,Settled(p)+OfflineOwner(p));
+            ReservedAtConfirmation(p)+ExactReferenceSelection(p,guard),tx,Settled(p)+OfflineOwner(p));
     }
 
     inline std::string CancelledBeforeDebit(Plan const& p)
@@ -627,13 +760,13 @@ namespace IndividualProgressionExclusiveExpansion
     // replay a debit or conceal a retained/uncertain reservation.
     enum class OfflineDelivery { Refused, BusyBeforeReservation, Settled, Retained, Uncertain };
 
-    inline OfflineDelivery DeliverReservedOffline(Plan const& p,bool detachedAndFenced)
+    inline OfflineDelivery DeliverReservedOffline(Plan const& p,bool detachedAndFenced,ReferenceSelectionGuard const* guard=nullptr)
     {
-        auto reserved=SubmitOfflineReservation(p,detachedAndFenced);
+        auto reserved=SubmitOfflineReservation(p,detachedAndFenced,guard);
         if (reserved==Result::Busy) return OfflineDelivery::BusyBeforeReservation;
         if (reserved==Result::Uncertain) return OfflineDelivery::Uncertain;
         if (reserved!=Result::VerifiedCommit) return OfflineDelivery::Refused;
-        auto paid=SubmitReservedAndSettleOffline(p,detachedAndFenced);
+        auto paid=SubmitReservedAndSettleOffline(p,detachedAndFenced,guard);
         if (paid==Result::VerifiedCommit) return OfflineDelivery::Settled;
         if (paid==Result::Uncertain) return OfflineDelivery::Uncertain;
         auto cancelled=CancelOfflineReservation(p,detachedAndFenced);

@@ -1082,19 +1082,23 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
                 !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false) ||
                 !IsPaidExpansionActive() || !PaidExpansionStoreSaving())
                 return Delivery::Refused;
+            std::optional<X::ReferenceSelectionGuard> guard;
             if (referenceOffer)
             {
                 if (!enabled || (X::Vanilla(plan.quote.service) && progressionLimit>0 &&
                     progressionLimit<referenceOffer->ceiling)) return Delivery::Refused;
-                auto authority=X::ReadLegacyAuthorization(referenceOffer->referenceGuid,account);
-                if (!authority || authority->revision!=referenceOffer->authorizationRevision ||
-                    authority->ceiling<referenceOffer->ceiling) return Delivery::Refused;
+                // Re-resolve the saved selection after detachment. Guard
+                // all candidate inputs at reservation and debit; never
+                // rely on an earlier UI or detached read alone.
+                guard=X::CaptureReferenceSelection(plan,referenceOffer->authorizationRevision,
+                    static_cast<uint8>(progressionLimit>0?std::min<uint32>(progressionLimit,18):0));
+                if (!guard) return Delivery::Refused;
                 for (uint32 stage=plan.quote.start+1;stage<=plan.quote.target;++stage)
                     if (!sObjectMgr->GetQuestTemplate(66000+stage)) return Delivery::Refused;
                 // The durable transaction repeats reference preference,
                 // authority and exact buyer snapshot predicates.
             }
-            switch (X::DeliverReservedOffline(plan,true))
+            switch (X::DeliverReservedOffline(plan,true,guard?&*guard:nullptr))
             {
                 case X::OfflineDelivery::Settled: return Delivery::Settled;
                 case X::OfflineDelivery::Retained: return Delivery::Retained;
