@@ -1145,6 +1145,18 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
                 // The durable transaction repeats reference preference,
                 // authority and exact buyer snapshot predicates.
             }
+            else
+            {
+                // Configuration or entry templates may change during the
+                // asynchronous final save. Reapply the realm policy before
+                // reserving/debiting, not just while the buyer was attached.
+                auto const era=plan.quote.service==P::Service::Tbc?Era::Tbc:Era::Wrath;
+                bool const entryAvailable=era!=Era::Tbc ||
+                    (sObjectMgr->GetQuestTemplate(66000+TbcEntryStage) &&
+                     sObjectMgr->GetQuestTemplate(INTO_THE_BREACH));
+                if (!MayDeliverExpansion(era,progressionLimit,disableDefaultProgression,entryAvailable))
+                    return Delivery::Refused;
+            }
 #if defined(COSMIC_PROTECTED_SUCCESSOR_LOGIN_API_VERSION)
             // The matched Core now binds the exact Player epoch through
             // final save and detachment. Never fall back to the legacy

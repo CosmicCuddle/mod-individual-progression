@@ -142,6 +142,19 @@ namespace IndividualProgressionExpansionPolicy
         return era == Era::Tbc ? TbcEntryStage : WrathFirstCompletionStage;
     }
 
+    // Recheck mutable realm policy at the final delivery boundary.
+    // Character eligibility, receipt and money are separately proven by SQL.
+    constexpr bool MayDeliverExpansion(Era era, std::int32_t progressionLimit,
+                                       bool disableDefaultProgression,
+                                       bool tbcEntryAvailable)
+    {
+        if (era != Era::Tbc && era != Era::Wrath)
+            return false;
+        if (progressionLimit && progressionLimit < RequiredLimitFor(era))
+            return false;
+        return era != Era::Tbc || (!disableDefaultProgression && tbcEntryAvailable);
+    }
+
     // Owner rule: buying TBC only unlocks Into the Breach (10259);
     // its QUEST REWARD subsequently grants stage 8. Wrath purchase lifts
     // the effective cap on already-earned raw 13 without granting stage 14.

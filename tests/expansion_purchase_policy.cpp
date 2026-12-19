@@ -73,6 +73,17 @@ static_assert(PurchaseGrantStage(Era::Tbc) == 0, "TBC payment must NOT skip Into
 
 int main()
 {
+    // The buyer has detached; realm policy can change before debit.
+    Check(MayDeliverExpansion(Era::Tbc, 8, false, true), true, "delivery TBC exact cap");
+    Check(MayDeliverExpansion(Era::Tbc, 7, false, true), false, "delivery TBC lowered cap");
+    Check(MayDeliverExpansion(Era::Tbc, 0, true, true), false, "delivery TBC progression disabled");
+    Check(MayDeliverExpansion(Era::Tbc, 0, false, false), false, "delivery TBC missing entry");
+    Check(MayDeliverExpansion(Era::Tbc, 0, false, true), true, "delivery TBC unlimited");
+    Check(MayDeliverExpansion(Era::Wrath, 13, false, true), false, "delivery Wrath lowered cap");
+    Check(MayDeliverExpansion(Era::Wrath, 14, true, false), true, "delivery Wrath unaffected by TBC entry");
+    Check(MayDeliverExpansion(Era::Wrath, 0, false, false), true, "delivery Wrath unlimited");
+    Check(MayDeliverExpansion(static_cast<Era>(0), 0, false, true), false, "delivery invalid era");
+
     // S: Real, compiled pure-policy test for protecting previously paid
     // characters from consuming quest 10259 with disabled progression.
     {
