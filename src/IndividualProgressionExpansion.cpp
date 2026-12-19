@@ -34,6 +34,9 @@
 #include "Opcodes.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
+#if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_PROTECTED_SUCCESSOR_LOGIN_API_VERSION)
+#include "IndividualProgressionProtectedPurchaseSql.h"
+#endif
 #include "ScriptedGossip.h"
 
 #include <limits>
@@ -1690,6 +1693,13 @@ public:
         static bool invoked=false;
         if (invoked) return;
         invoked=true;
+#if defined(COSMIC_PROTECTED_SUCCESSOR_LOGIN_API_VERSION)
+        // The previous process's ownership/quarantine state is unknown.
+        // Even an unchanged phase-59 row must remain for explicit
+        // reconciliation. Never run the legacy automatic release lane.
+        LOG_INFO("module","Alt Progression startup recovery: protected candidate retains prior-process purchase rows for explicit reconciliation");
+        return;
+#endif
         // Default OFF; do not silently commission a production schema.
         // Shared/cluster writers cannot be proven absent here.
         if (!sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalLoginSnapshot",false) ||
@@ -1768,6 +1778,15 @@ void AddSC_ip_paid_expansion()
 {
 #ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
     new IndividualProgression_ExclusivePurchaseStartupRecovery();
+#if defined(COSMIC_PROTECTED_SUCCESSOR_LOGIN_API_VERSION)
+    if (!WorldSession::RegisterProtectedSuccessorProvider(
+        [](uint32 guid,uint32 account,Acore::CharacterWriteOrdering::Fence::Admission& admission)
+        {
+            namespace Protected=IndividualProgressionProtectedPurchase;
+            return Protected::AdmitRetainedSuccessor(guid,account,admission)==Protected::Result::VerifiedCommit;
+        }))
+        LOG_ERROR("module","Alt Progression protected successor provider registration refused; retained login remains blocked");
+#endif
 #endif
     new IndividualProgression_PaidExpansionPlayerScript();
     new IndividualProgression_PaidExpansionQuestGossip();
