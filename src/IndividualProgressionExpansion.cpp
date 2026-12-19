@@ -682,6 +682,69 @@ IndividualProgression::CaptureExpansionPurchasePreimage(Player* player)
 #endif
 }
 
+bool IndividualProgression::QueueControlledExpansionPurchase(Player* player,
+    IndividualProgressionAltPurchase::Quote const& shown,
+    IndividualProgressionAltPurchase::Quote const& fresh,
+    IndividualProgressionAltPurchase::Snapshot const& before,uint32 purchaseEpoch,
+    bool exclusiveWritersVerified)
+{
+#if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2
+    namespace X=IndividualProgressionExclusiveExpansion;
+    namespace P=IndividualProgressionAltPurchase;
+    using Delivery=WorldSession::ControlledRelogDelivery;
+    using Result=X::Result;
+    if (!exclusiveWritersVerified || !player || !player->GetSession() ||
+        !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false) ||
+        !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
+        !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
+        return false;
+    auto prepared=PrepareExpansionPurchase(player,shown,fresh,before,purchaseEpoch);
+    if (!prepared || !X::Valid(*prepared)) return false;
+    // Only immutable values survive logout; no Player or session pointer
+    // is captured. Eligibility is checked again on the actual owner tick,
+    // then the saved DB preimage and authority are rechecked in each SQL
+    // transaction. This is not a caller that establishes writer coverage.
+    auto const plan=*prepared;
+    return player->GetSession()->QueueControlledRelogSave(plan.quote.operationId,
+        [this,plan](Player* current,uint64 operation)
+        {
+            if (!current || operation!=plan.quote.operationId ||
+                !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
+                !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
+                return false;
+            auto const era=static_cast<uint8>(plan.quote.service==P::Service::Tbc?Era::Tbc:Era::Wrath);
+            auto live=CaptureExpansionPurchasePreimage(current);
+            return live && P::MatchesExpansionPreimage(plan.before,*live) &&
+                CanPurchaseExpansion(current,era,plan.quote.copper)==PurchaseResult::Success;
+        },
+        [this,plan](WorldSession& session,uint64 operation,uint32 guid,uint32 account)
+        {
+            if (operation!=plan.quote.operationId || guid!=plan.quote.buyerGuid ||
+                account!=plan.quote.account || !session.HasVerifiedControlledRelogSave(operation,guid,account) ||
+                !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
+                !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false) ||
+                !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false) ||
+                !IsPaidExpansionActive() || !PaidExpansionStoreSaving())
+                return Delivery::Refused;
+            auto reserved=X::SubmitOfflineReservation(plan,true);
+            if (reserved==Result::Uncertain) return Delivery::Uncertain;
+            if (reserved!=Result::VerifiedCommit) return Delivery::Refused;
+            auto paid=X::SubmitReservedAndSettleOffline(plan,true);
+            if (paid==Result::VerifiedCommit) return Delivery::Settled;
+            if (paid==Result::Uncertain) return Delivery::Uncertain;
+            // Only a definite pre-submission refusal may attempt an exact
+            // unpaid cancellation. Never retry the debit or refund gold.
+            auto cancelled=X::CancelOfflineReservation(plan,true);
+            if (cancelled==Result::VerifiedCommit) return Delivery::Refused;
+            if (cancelled==Result::Uncertain) return Delivery::Uncertain;
+            return Delivery::Retained;
+        });
+#else
+    (void)player; (void)shown; (void)fresh; (void)before; (void)purchaseEpoch; (void)exclusiveWritersVerified;
+    return false;
+#endif
+}
+
 bool IndividualProgression::CanPrepareExpansionReconciliation(Player* player,
     IndividualProgressionAltPurchase::PreparedExpansion const& plan,
     IndividualProgressionAltPurchase::ExpansionSettlement const& settlement,

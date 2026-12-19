@@ -611,6 +611,14 @@ public:
         IndividualProgressionAltPurchase::Quote const& fresh,
         IndividualProgressionAltPurchase::Snapshot const& fencedBefore,
         uint32 purchaseEpoch);
+    // Controlled relog path for an exact server-authorized expansion quote.
+    // Writer exclusion and quote authority must be established by caller;
+    // this method never treats the feature switch as evidence of either.
+    bool QueueControlledExpansionPurchase(Player* player,
+        IndividualProgressionAltPurchase::Quote const& shown,
+        IndividualProgressionAltPurchase::Quote const& fresh,
+        IndividualProgressionAltPurchase::Snapshot const& before,uint32 purchaseEpoch,
+        bool exclusiveWritersVerified);
     bool CanPrepareExpansionReconciliation(Player* player,
         IndividualProgressionAltPurchase::PreparedExpansion const& plan,
         IndividualProgressionAltPurchase::ExpansionSettlement const& settlement,
