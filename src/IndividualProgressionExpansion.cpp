@@ -682,6 +682,70 @@ IndividualProgression::CaptureExpansionPurchasePreimage(Player* player)
 #endif
 }
 
+std::optional<IndividualProgression::ControlledExpansionOffer>
+IndividualProgression::ReadControlledExpansionOffer(Player* player,uint8 eraValue)
+{
+#if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2
+    namespace P=IndividualProgressionAltPurchase;
+    namespace T=IndividualProgressionAltTariff;
+    if (!player || !player->GetSession() || !IsKnownEra(eraValue) ||
+        !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalLoginSnapshot",false) ||
+        !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
+        !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false) ||
+        !player->HasPaidExpansionSnapshotLoad() || player->GetSession()->HasControlledRelogSavePending())
+        return std::nullopt;
+    uint32 const copper=static_cast<Era>(eraValue)==Era::Tbc?T::TbcCopper:T::WrathCopper;
+    if (CanPurchaseExpansion(player,eraValue,copper)!=PurchaseResult::Success)
+        return std::nullopt;
+    auto live=CaptureExpansionPurchasePreimage(player);
+    if (!live) return std::nullopt;
+    // This review never manufactures a state revision or declares writer
+    // exclusion. Refuse mismatched or unsaved preimages; the player can
+    // save/relog and review again. No implicit creation or repair.
+    auto schema=CharacterDatabase.Query(
+        "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()"
+        " AND TABLE_TYPE='BASE TABLE' AND ENGINE='InnoDB' AND BINARY TABLE_NAME IN ("
+        "'characters','character_settings','character_queststatus_rewarded',"
+        "'ip_alt_travel','ip_alt_purchased_milestone','ip_alt_active_operation','cosmic_character_owner_active')");
+    if (!schema || schema->GetRowCount()!=1 || schema->Fetch()[0].IsNull() ||
+        schema->Fetch()[0].Get<uint64>()!=7) return std::nullopt;
+    auto row=CharacterDatabase.Query(
+        "SELECT c.guid,c.account,c.money,"
+        " (SELECT COALESCE(BIT_OR(CAST(1 AS UNSIGNED) << (q.quest-66001)),0)"
+        " FROM character_queststatus_rewarded q WHERE q.guid=c.guid AND q.quest BETWEEN 66001 AND 66018),"
+        " (SELECT COALESCE(BIT_OR(CAST(1 AS UNSIGNED) << (m.stage-1)),0)"
+        " FROM ip_alt_purchased_milestone m WHERE m.buyer_guid=c.guid),"
+        " COALESCE(t.operation_id,0),s.data"
+        " FROM characters c JOIN character_settings s ON s.guid=c.guid AND BINARY s.source=BINARY 'ip_paid_expansion'"
+        " LEFT JOIN ip_alt_travel t ON t.buyer_guid=c.guid"
+        " WHERE c.guid={} AND c.account={} AND c.deleteDate IS NULL AND c.online=1"
+        " AND (SELECT COUNT(*) FROM character_settings x WHERE x.guid=c.guid AND x.source='ip_paid_expansion')=1"
+        " AND (t.buyer_guid IS NULL OR (t.version=1 AND t.operation_id>0))"
+        " AND NOT EXISTS (SELECT 1 FROM character_queststatus_rewarded q WHERE q.guid=c.guid"
+        " AND q.quest BETWEEN 66001 AND 66018 AND (q.active IS NULL OR q.active<>1))"
+        " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone m WHERE m.buyer_guid=c.guid AND m.stage NOT BETWEEN 1 AND 7)"
+        " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.buyer_guid=c.guid)"
+        " AND NOT EXISTS (SELECT 1 FROM cosmic_character_owner_active a WHERE a.guid=c.guid)",
+        live->guid,live->account);
+    if (!row || row->GetRowCount()!=1) return std::nullopt;
+    auto* f=row->Fetch();
+    for (unsigned i=0;i<7;++i) if (f[i].IsNull()) return std::nullopt;
+    auto rewarded=f[3].Get<uint64>(),purchased=f[4].Get<uint64>();
+    if (rewarded>262143 || purchased>127) return std::nullopt;
+    P::Snapshot before{f[0].Get<uint32>(),f[1].Get<uint32>(),f[2].Get<uint32>(),
+        static_cast<uint32>(rewarded),static_cast<uint32>(purchased),f[5].Get<uint64>(),true,f[6].Get<std::string>()};
+    auto current=CaptureExpansionPurchasePreimage(player);
+    if (!current || !P::MatchesExpansionPreimage(before,*live) ||
+        !P::MatchesExpansionPreimage(before,*current) ||
+        CanPurchaseExpansion(player,eraValue,copper)!=PurchaseResult::Success)
+        return std::nullopt;
+    return ControlledExpansionOffer{eraValue,copper,std::move(before)};
+#else
+    (void)player; (void)eraValue;
+    return std::nullopt;
+#endif
+}
+
 bool IndividualProgression::QueueControlledExpansionPurchase(Player* player,
     IndividualProgressionAltPurchase::Quote const& shown,
     IndividualProgressionAltPurchase::Quote const& fresh,

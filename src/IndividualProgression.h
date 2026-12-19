@@ -611,6 +611,16 @@ public:
         IndividualProgressionAltPurchase::Quote const& fresh,
         IndividualProgressionAltPurchase::Snapshot const& fencedBefore,
         uint32 purchaseEpoch);
+    // Read-only candidate offer. It is not a reservation or a writer
+    // attestation. The full saved preimage is checked again before debit.
+#define COSMIC_IP_CONTROLLED_EXPANSION_OFFER_API_VERSION 1
+    struct ControlledExpansionOffer
+    {
+        uint8 era;
+        uint32 copper;
+        IndividualProgressionAltPurchase::Snapshot before;
+    };
+    std::optional<ControlledExpansionOffer> ReadControlledExpansionOffer(Player* player,uint8 era);
     // Controlled relog path for an exact server-authorized expansion quote.
     // Writer exclusion and quote authority must be established by caller;
     // this method never treats the feature switch as evidence of either.
