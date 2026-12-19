@@ -649,6 +649,11 @@ public:
         Player* player,ControlledExpansionOffer const& shown);
     std::optional<IndividualProgressionAltPurchase::PreparedExpansion> PrepareConfirmedRelogPurchase(
         Player* player,ControlledReferenceOffer const& shown);
+#define COSMIC_IP_PROTECTED_CONFIRMED_QUEUE_API_VERSION 1
+    // Isolated candidate: exact NPC confirmation -> server plan -> protected
+    // relog queue. No caller-supplied writer assertion or client price.
+    bool QueueConfirmedProtectedPurchase(Player* player,ControlledExpansionOffer const& shown);
+    bool QueueConfirmedProtectedPurchase(Player* player,ControlledReferenceOffer const& shown);
     // Controlled relog path for an exact server-authorized expansion quote.
     // Writer exclusion and quote authority must be established by caller;
     // this method never treats the feature switch as evidence of either.

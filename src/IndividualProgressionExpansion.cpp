@@ -983,6 +983,40 @@ IndividualProgression::PrepareConfirmedRelogPurchase(Player* player,ControlledRe
 #endif
 }
 
+bool IndividualProgression::QueueConfirmedProtectedPurchase(Player* player,ControlledExpansionOffer const& shown)
+{
+#if defined(COSMIC_PROTECTED_SUCCESSOR_LOGIN_API_VERSION) && defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION)
+    if (!WorldSession::ProtectedWriteOwnershipEnabled() ||
+        !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalVezrathPurchases",false) ||
+        !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false) ||
+        !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
+        !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
+        return false;
+    auto plan=PrepareConfirmedRelogPurchase(player,shown);
+    return plan && QueueControlledPurchasePlan(player,*plan,std::nullopt);
+#else
+    (void)player; (void)shown;
+    return false;
+#endif
+}
+
+bool IndividualProgression::QueueConfirmedProtectedPurchase(Player* player,ControlledReferenceOffer const& shown)
+{
+#if defined(COSMIC_PROTECTED_SUCCESSOR_LOGIN_API_VERSION) && defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION)
+    if (!WorldSession::ProtectedWriteOwnershipEnabled() ||
+        !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalVezrathPurchases",false) ||
+        !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false) ||
+        !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
+        !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
+        return false;
+    auto plan=PrepareConfirmedRelogPurchase(player,shown);
+    return plan && QueueControlledPurchasePlan(player,*plan,shown);
+#else
+    (void)player; (void)shown;
+    return false;
+#endif
+}
+
 bool IndividualProgression::QueueControlledReferencePurchase(Player* player,ControlledReferenceOffer const& shown,
     IndividualProgressionAltPurchase::Quote const& quote,uint32 purchaseEpoch,bool exclusiveWritersVerified)
 {
