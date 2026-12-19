@@ -308,6 +308,25 @@ public:
         }
     }
 
+    // XP-only cap: use the same account and progression rules as the existing
+    // zero-XP hook, without changing administrative level commands.
+    void OnPlayerLimitXPLevel(Player* player, uint32& maxLevel) override
+    {
+        if (!sIndividualProgression->enabled || !player || !player->IsInWorld() ||
+            !player->GetSession() || sIndividualProgression->isExcludedAccount(player))
+            return;
+
+        if (sIndividualProgression->isBotAccount(player))
+        {
+            auto const cap = sIndividualProgression->BotAccountsMaxLevel;
+            maxLevel = std::min(maxLevel, static_cast<uint32>(std::max(0, cap)));
+        }
+        else if (!sIndividualProgression->hasPassedProgression(player, PROGRESSION_PRE_TBC))
+            maxLevel = std::min(maxLevel, 60u);
+        else if (!sIndividualProgression->hasPassedProgression(player, PROGRESSION_TBC_TIER_5))
+            maxLevel = std::min(maxLevel, 70u);
+    }
+
     void OnPlayerGiveXP(Player* player, uint32& amount, Unit* /*victim*/, uint8 xpSource) override
     {
         if (!sIndividualProgression->enabled || !player || !player->IsInWorld() || !amount)
