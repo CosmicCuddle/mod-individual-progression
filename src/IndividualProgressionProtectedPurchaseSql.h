@@ -98,6 +98,57 @@ namespace IndividualProgressionProtectedPurchase
         return {state,std::move(plan)};
     }
 
+    // Plan construction ONLY, for an explicitly authorized stopped-realm
+    // maintenance operation. No live caller, no automatic restart release.
+    // The executor must independently establish exclusive access to the
+    // database, no server/session/module/external writers and a backup.
+    // It must repeat the exact precondition and prove the postcondition,
+    // and must never retry an uncertain result.
+    struct StoppedRealmDisposition
+    {
+        RecoveryState state;
+        std::string precondition;
+        CharacterDatabaseTransaction transaction;
+        std::string proof;
+    };
+
+    inline std::optional<StoppedRealmDisposition> BuildStoppedRealmDisposition(
+        uint32 guid,uint32 account,uint64 operation,RecoveryState expected)
+    {
+        if (!guid || !account || !operation || expected==RecoveryState::Unverified)
+            return std::nullopt;
+        auto inspection=InspectRetained(guid,account);
+        if (!inspection.plan || inspection.state!=expected ||
+            inspection.plan->quote.operationId!=operation)
+            return std::nullopt;
+        auto const& p=*inspection.plan;
+        switch (expected)
+        {
+            case RecoveryState::UnpaidReservation:
+            {
+                // Cancel only an exact unpaid preimage; never debit it.
+                auto step=X::BuildOfflineCancel(p,X::TerminalSlot::Released);
+                return StoppedRealmDisposition{expected,std::move(step.precondition),
+                    std::move(step.transaction),std::move(step.proof)};
+            }
+            case RecoveryState::CommittedEffect:
+                // The money and effect already committed. Only finalize
+                // the existing resolution and retire its exact hold.
+                return StoppedRealmDisposition{expected,X::Effect(p)+X::OfflineOwner(p),
+                    X::Settlement(p,true,true),X::Settled(p)+X::OfflineOwner(p)};
+            case RecoveryState::PaidRetained:
+            case RecoveryState::CancelledRetained:
+            {
+                auto step=X::BuildRetainedRelease(p,expected==RecoveryState::PaidRetained?
+                    X::RetainedOutcome::Paid:X::RetainedOutcome::Cancelled);
+                return StoppedRealmDisposition{expected,std::move(step.precondition),
+                    std::move(step.transaction),std::move(step.proof)};
+            }
+            case RecoveryState::Unverified: break;
+        }
+        return std::nullopt;
+    }
+
     // Only same-process pending successor releases may enter. Reconstruct
     // the exact journal and classify its terminal proof, then repeat the
     // chosen proof under the pool's exclusive publication gate. A missing
