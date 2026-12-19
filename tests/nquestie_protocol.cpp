@@ -39,7 +39,19 @@ int main()
     auto q2=ParseRequest("NQIP1\tQ2\t"+token+"\t1");
     check(q2 && q2->rewards && q2->number==1);
     check(!q->rewards);
-    check(!ParseRequest("NQIP1\tQ3\t"+token+"\t1"));
+    auto q3=ParseRequest("NQIP1\tQ3\t"+token+"\t1");
+    check(q3 && q3->compound && q3->rewards && q3->number==1);
+    check(!q2->compound && !q->compound);
+    check(!ParseRequest("NQIP1\tQ4\t"+token+"\t1"));
+    check(!ParseRequest("NQIP1\tQ3\t"+token+"\t1\t7202"));
+    check(!ParseRequest("NQIP1\tQ3\t"+token+"\t01"));
+    for (std::uint32_t mask : {0u,16u,1u<<18,1u<<19,(1u<<18)|(1u<<19),MaxCompoundMask})
+        check(BuildReply(*q3,"Test",{5,5,0,true,mask})=="NQIP1\tR3\t"+token+"\t1\tTest\t5\t5\t0\t1\t"+std::to_string(mask));
+    check(!BuildReply(*q3,"Test",{5,5,0,true,MaxCompoundMask+1}));
+    check(!BuildReply(*q2,"Test",{5,5,0,true,1u<<18}));
+    check(!BuildReply(Request{token,1,false,true},"Test",{5,5,0,true,0}));
+    check(!SameState({5,5,0,true,16},{5,5,0,true,16|(1u<<18)}));
+    check(!SameState({5,5,0,true,16},{5,5,0,true,16|(1u<<19)}));
     check(!ParseRequest("NQIP1\tQ2\t"+token+"\t01"));
     check(!ParseRequest("NQIP1\tQ2\t"+token+"\t1\t66003"));
     check(BuildReply(*q2,"Test",{6,6,0,true,36})=="NQIP1\tR2\t"+token+"\t1\tTest\t6\t6\t0\t1\t36");
