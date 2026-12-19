@@ -682,20 +682,21 @@ IndividualProgression::CaptureExpansionPurchasePreimage(Player* player)
 #endif
 }
 
-std::optional<IndividualProgression::ControlledExpansionOffer>
-IndividualProgression::ReadControlledExpansionOffer(Player* player,uint8 eraValue)
+std::optional<IndividualProgressionAltPurchase::Snapshot>
+IndividualProgression::ReadControlledPurchaseSnapshot(Player* player,bool queued)
 {
 #if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2
     namespace P=IndividualProgressionAltPurchase;
-    namespace T=IndividualProgressionAltTariff;
-    if (!player || !player->GetSession() || !IsKnownEra(eraValue) ||
+    if (!enabled || !player || !player->GetSession() || !player->IsInWorld() ||
+        player->IsBeingTeleportedNear() || player->IsBeingTeleportedFar() ||
+        player->GetSession()->IsHeadless() || player->GetSession()->GetSecurity()!=SEC_PLAYER ||
+        player->IsGameMaster() || !isNormalAccount(player) || isGMAccount(player) ||
+        !IsPaidExpansionActive() || !PaidExpansionStoreSaving() ||
         !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalLoginSnapshot",false) ||
         !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
         !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false) ||
-        !player->HasPaidExpansionSnapshotLoad() || player->GetSession()->HasControlledRelogSavePending())
-        return std::nullopt;
-    uint32 const copper=static_cast<Era>(eraValue)==Era::Tbc?T::TbcCopper:T::WrathCopper;
-    if (CanPurchaseExpansion(player,eraValue,copper)!=PurchaseResult::Success)
+        !player->HasPaidExpansionSnapshotLoad() ||
+        (!queued && player->GetSession()->HasControlledRelogSavePending()))
         return std::nullopt;
     auto live=CaptureExpansionPurchasePreimage(player);
     if (!live) return std::nullopt;
@@ -736,13 +737,122 @@ IndividualProgression::ReadControlledExpansionOffer(Player* player,uint8 eraValu
         static_cast<uint32>(rewarded),static_cast<uint32>(purchased),f[5].Get<uint64>(),true,f[6].Get<std::string>()};
     auto current=CaptureExpansionPurchasePreimage(player);
     if (!current || !P::MatchesExpansionPreimage(before,*live) ||
-        !P::MatchesExpansionPreimage(before,*current) ||
-        CanPurchaseExpansion(player,eraValue,copper)!=PurchaseResult::Success)
+        !P::MatchesExpansionPreimage(before,*current))
         return std::nullopt;
-    return ControlledExpansionOffer{eraValue,copper,std::move(before)};
+    return before;
 #else
-    (void)player; (void)eraValue;
+    (void)player; (void)queued;
     return std::nullopt;
+#endif
+}
+
+std::optional<IndividualProgression::ControlledExpansionOffer>
+IndividualProgression::ReadControlledExpansionOffer(Player* player,uint8 eraValue)
+{
+    namespace T=IndividualProgressionAltTariff;
+    if (!IsKnownEra(eraValue)) return std::nullopt;
+    uint32 const copper=static_cast<Era>(eraValue)==Era::Tbc?T::TbcCopper:T::WrathCopper;
+    if (CanPurchaseExpansion(player,eraValue,copper)!=PurchaseResult::Success)
+        return std::nullopt;
+    auto before=ReadControlledPurchaseSnapshot(player,false);
+    if (!before || CanPurchaseExpansion(player,eraValue,copper)!=PurchaseResult::Success)
+        return std::nullopt;
+    return ControlledExpansionOffer{eraValue,copper,std::move(*before)};
+}
+
+std::optional<IndividualProgression::ControlledVanillaOffer>
+IndividualProgression::ReadControlledVanillaOffer(Player* player,IndividualProgressionAltPurchase::Service service)
+{
+    return ReadControlledVanillaOfferInternal(player,service,false);
+}
+
+std::optional<IndividualProgression::ControlledVanillaOffer>
+IndividualProgression::ReadControlledVanillaOfferInternal(Player* player,
+    IndividualProgressionAltPurchase::Service service,bool queued)
+{
+#if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2
+    namespace P=IndividualProgressionAltPurchase;
+    namespace T=IndividualProgressionAltTariff;
+    if (service!=P::Service::NextTier && service!=P::Service::Complete) return std::nullopt;
+    auto before=ReadControlledPurchaseSnapshot(player,queued);
+    if (!before) return std::nullopt;
+    auto preference=CharacterDatabase.Query(
+        "SELECT mode,reference_guid,revision FROM ip_alt_reference WHERE buyer_guid={}",before->guid);
+    // The current durable purchase contract requires a persisted positive
+    // preference revision. Do not fabricate one for an absent row.
+    if (!preference || preference->GetRowCount()!=1) return std::nullopt;
+    auto* f=preference->Fetch();
+    if (f[0].IsNull() || f[2].IsNull()) return std::nullopt;
+    auto mode=f[0].Get<uint8>();
+    auto revision=f[2].Get<uint64>();
+    if (!revision || (mode!=0 && mode!=1) || (mode==0)!=f[1].IsNull())
+        return std::nullopt;
+    uint32 chosen=mode==1?f[1].Get<uint32>():0;
+    if (mode==1 && (!chosen || chosen==before->guid)) return std::nullopt;
+    auto reports=ReadAuditedReferenceReports(player);
+    if (!reports || reports->empty()) return std::nullopt;
+    auto reference=mode==0?reports->begin():
+        std::find_if(reports->begin(),reports->end(),[chosen](auto const& item){return item.guid==chosen;});
+    if (reference==reports->end() || !reference->authorizationRevision) return std::nullopt;
+    uint8 ceiling=std::min<uint8>(reference->eligibleStage,7);
+    if (progressionLimit>0 && progressionLimit<ceiling) ceiling=static_cast<uint8>(progressionLimit);
+    auto tariff=T::MakeQuote(P::HighestStage(before->rewardedMarkers),ceiling,
+        service==P::Service::NextTier?T::Kind::Next:T::Kind::Complete);
+    if (!tariff || before->money<tariff->total) return std::nullopt;
+    // Only the hidden IP markers belong to paid catch-up. Preserve
+    // independent attunements and refuse missing or active marker quests.
+    for (uint32 stage=tariff->start+1;stage<=tariff->target;++stage)
+        if (!sObjectMgr->GetQuestTemplate(66000+stage) ||
+            player->GetQuestStatus(66000+stage)!=QUEST_STATUS_NONE)
+            return std::nullopt;
+    auto current=CaptureExpansionPurchasePreimage(player);
+    if (!current || !P::MatchesExpansionPreimage(*before,*current)) return std::nullopt;
+    return ControlledVanillaOffer{service,*tariff,ceiling,reference->guid,revision,
+        reference->authorizationRevision,std::move(*before)};
+#else
+    (void)player; (void)service; (void)queued;
+    return std::nullopt;
+#endif
+}
+
+namespace
+{
+    bool SameVanillaOffer(IndividualProgression::ControlledVanillaOffer const& a,
+        IndividualProgression::ControlledVanillaOffer const& b)
+    {
+        return a.service==b.service && a.ceiling==b.ceiling && a.referenceGuid==b.referenceGuid &&
+            a.preferenceRevision==b.preferenceRevision && a.authorizationRevision==b.authorizationRevision &&
+            a.tariff.start==b.tariff.start && a.tariff.target==b.tariff.target &&
+            a.tariff.subtotal==b.tariff.subtotal && a.tariff.surcharge==b.tariff.surcharge &&
+            a.tariff.total==b.tariff.total &&
+            IndividualProgressionAltPurchase::SameSnapshot(a.before,b.before);
+    }
+}
+
+bool IndividualProgression::QueueControlledVanillaPurchase(Player* player,ControlledVanillaOffer const& shown,
+    IndividualProgressionAltPurchase::Quote const& quote,uint32 purchaseEpoch,bool exclusiveWritersVerified)
+{
+#if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2
+    namespace P=IndividualProgressionAltPurchase;
+    namespace X=IndividualProgressionExclusiveExpansion;
+    if (!exclusiveWritersVerified || !player || !player->GetSession() ||
+        !player->GetSession()->IsAltProgressionOwnerCallback(player) ||
+        !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false))
+        return false;
+    auto fresh=ReadControlledVanillaOffer(player,shown.service);
+    if (!fresh || !SameVanillaOffer(shown,*fresh) ||
+        quote.service!=shown.service || quote.start!=shown.tariff.start || quote.target!=shown.tariff.target ||
+        quote.ceiling!=shown.ceiling || quote.referenceGuid!=shown.referenceGuid ||
+        quote.referenceVersion!=shown.preferenceRevision || quote.copper!=shown.tariff.total)
+        return false;
+    auto after=P::ExpectedAfter(quote,shown.before,purchaseEpoch);
+    if (!after) return false;
+    P::PreparedExpansion plan{quote,shown.before,*after,purchaseEpoch};
+    if (!X::Valid(plan)) return false;
+    return QueueControlledPurchasePlan(player,plan,shown);
+#else
+    (void)player; (void)shown; (void)quote; (void)purchaseEpoch; (void)exclusiveWritersVerified;
+    return false;
 #endif
 }
 
@@ -755,32 +865,55 @@ bool IndividualProgression::QueueControlledExpansionPurchase(Player* player,
 #if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2
     namespace X=IndividualProgressionExclusiveExpansion;
     namespace P=IndividualProgressionAltPurchase;
-    using Delivery=WorldSession::ControlledRelogDelivery;
     if (!exclusiveWritersVerified || !player || !player->GetSession() ||
+        !player->GetSession()->IsAltProgressionOwnerCallback(player) ||
         !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false) ||
         !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
         !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
         return false;
     auto prepared=PrepareExpansionPurchase(player,shown,fresh,before,purchaseEpoch);
     if (!prepared || !X::Valid(*prepared)) return false;
+    return QueueControlledPurchasePlan(player,*prepared,std::nullopt);
+#else
+    (void)player; (void)shown; (void)fresh; (void)before; (void)purchaseEpoch; (void)exclusiveWritersVerified;
+    return false;
+#endif
+}
+
+bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
+    IndividualProgressionAltPurchase::PreparedExpansion const& plan,
+    std::optional<ControlledVanillaOffer> vanilla)
+{
+#if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2
+    namespace X=IndividualProgressionExclusiveExpansion;
+    namespace P=IndividualProgressionAltPurchase;
+    using Delivery=WorldSession::ControlledRelogDelivery;
+    if (!player || !player->GetSession() || !player->GetSession()->IsAltProgressionOwnerCallback(player) ||
+        !X::Valid(plan) || X::Vanilla(plan.quote.service)!=vanilla.has_value() ||
+        (!vanilla && plan.quote.service!=P::Service::Tbc && plan.quote.service!=P::Service::Wrath))
+        return false;
     // Only immutable values survive logout; no Player or session pointer
     // is captured. Eligibility is checked again on the actual owner tick,
     // then the saved DB preimage and authority are rechecked in each SQL
     // transaction. This is not a caller that establishes writer coverage.
-    auto const plan=*prepared;
     return player->GetSession()->QueueControlledRelogSave(plan.quote.operationId,
-        [this,plan](Player* current,uint64 operation)
+        [this,plan,vanilla](Player* current,uint64 operation)
         {
             if (!current || operation!=plan.quote.operationId ||
                 !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
                 !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
                 return false;
+            if (vanilla)
+            {
+                auto fresh=ReadControlledVanillaOfferInternal(current,vanilla->service,true);
+                return fresh && SameVanillaOffer(*vanilla,*fresh);
+            }
             auto const era=static_cast<uint8>(plan.quote.service==P::Service::Tbc?Era::Tbc:Era::Wrath);
             auto live=CaptureExpansionPurchasePreimage(current);
             return live && P::MatchesExpansionPreimage(plan.before,*live) &&
                 CanPurchaseExpansion(current,era,plan.quote.copper)==PurchaseResult::Success;
         },
-        [this,plan](WorldSession& session,uint64 operation,uint32 guid,uint32 account)
+        [this,plan,vanilla](WorldSession& session,uint64 operation,uint32 guid,uint32 account)
         {
             if (operation!=plan.quote.operationId || guid!=plan.quote.buyerGuid ||
                 account!=plan.quote.account || !session.HasVerifiedControlledRelogSave(operation,guid,account) ||
@@ -789,6 +922,18 @@ bool IndividualProgression::QueueControlledExpansionPurchase(Player* player,
                 !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false) ||
                 !IsPaidExpansionActive() || !PaidExpansionStoreSaving())
                 return Delivery::Refused;
+            if (vanilla)
+            {
+                if (!enabled || (progressionLimit>0 && progressionLimit<vanilla->ceiling))
+                    return Delivery::Refused;
+                auto authority=X::ReadLegacyAuthorization(vanilla->referenceGuid,account);
+                if (!authority || authority->revision!=vanilla->authorizationRevision ||
+                    authority->ceiling<vanilla->ceiling) return Delivery::Refused;
+                for (uint32 stage=plan.quote.start+1;stage<=plan.quote.target;++stage)
+                    if (!sObjectMgr->GetQuestTemplate(66000+stage)) return Delivery::Refused;
+                // The durable transaction repeats reference preference,
+                // authority and exact buyer snapshot predicates.
+            }
             switch (X::DeliverReservedOffline(plan,true))
             {
                 case X::OfflineDelivery::Settled: return Delivery::Settled;
@@ -800,7 +945,7 @@ bool IndividualProgression::QueueControlledExpansionPurchase(Player* player,
             return Delivery::Uncertain;
         });
 #else
-    (void)player; (void)shown; (void)fresh; (void)before; (void)purchaseEpoch; (void)exclusiveWritersVerified;
+    (void)player; (void)plan; (void)vanilla;
     return false;
 #endif
 }
