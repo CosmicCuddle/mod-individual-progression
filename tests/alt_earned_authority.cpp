@@ -59,5 +59,37 @@ int main()
     bad=kt; bad.revision=2; bad.events.push_back({10,42,7,0,351019,2});
     assert(!EvaluateNatural(c,bad));
     bad=both; bad.events[0].revision=2; assert(!EvaluateNatural(c,bad));
-    std::cout << "earned authority policy and diagnostic attribution: PASS\n";
+    // Account projection: same account, exact character identity, buyer
+    // sentinel, no silent substitution of an unrelated or incomplete row.
+    NaturalAccountRow buyer{c,empty};
+    NaturalAccountRow earned{{11,42,StageBit(7),0,true},
+        {11,42,1,false,{{11,42,7,0,351019,1}}}};
+    NaturalAccountRow paidOnly{{12,42,127,0,true},{12,42,0,false,{}}};
+    std::vector<NaturalAccountRow> accountRows{buyer,earned,paidOnly};
+    auto accountProof=ProjectNaturalAccount(10,42,accountRows);
+    assert(accountProof && accountProof->size()==2);
+    assert((*accountProof)[0].guid==11 && (*accountProof)[0].earnedCeiling==7 &&
+        (*accountProof)[0].earnedFinalMask==1 && (*accountProof)[0].revision==1);
+    assert((*accountProof)[1].guid==12 && (*accountProof)[1].earnedCeiling==0 &&
+        (*accountProof)[1].earnedFinalMask==0 && (*accountProof)[1].revision==0);
+    assert(ProjectNaturalAccount(10,42,{buyer})->empty());
+    assert(!ProjectNaturalAccount(10,42,{earned,paidOnly}));
+    assert(!ProjectNaturalAccount(10,42,{buyer,paidOnly,earned}));
+    assert(!ProjectNaturalAccount(10,42,{buyer,earned,earned}));
+    assert(!ProjectNaturalAccount(10,42,{}));
+    assert(!ProjectNaturalAccount(0,42,accountRows));
+    assert(!ProjectNaturalAccount(10,0,accountRows));
+    auto corrupt=accountRows;
+    corrupt[1].character.account=43;
+    assert(!ProjectNaturalAccount(10,42,corrupt));
+    corrupt=accountRows; corrupt[1].natural.account=43;
+    assert(!ProjectNaturalAccount(10,42,corrupt));
+    corrupt=accountRows; corrupt[1].natural.revoked=true;
+    assert(!ProjectNaturalAccount(10,42,corrupt));
+    corrupt=accountRows; corrupt[1].character.active=false;
+    assert(!ProjectNaturalAccount(10,42,corrupt));
+    corrupt=accountRows; corrupt[1].natural.events[0].guid=12;
+    assert(!ProjectNaturalAccount(10,42,corrupt));
+    assert(!ProjectNaturalAccount(10,42,std::vector<NaturalAccountRow>(257,buyer)));
+    std::cout << "earned authority policy, diagnostic attribution and account projection: PASS\n";
 }
