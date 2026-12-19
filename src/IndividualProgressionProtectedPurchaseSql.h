@@ -62,6 +62,42 @@ namespace IndividualProgressionProtectedPurchase
         }
     }
 
+    // Durable evidence only. None of these classifications establishes
+    // prior-process writer coverage or authorizes recovery mutation.
+    enum class RecoveryState { Unverified, UnpaidReservation, CommittedEffect, PaidRetained, CancelledRetained };
+    struct RecoveryInspection
+    {
+        RecoveryState state=RecoveryState::Unverified;
+        std::optional<X::Plan> plan;
+    };
+
+    inline RecoveryInspection InspectRetained(uint32 guid,uint32 account)
+    {
+        auto plan=X::ReadPendingJournal(guid,account,X::RecoveryKind::Any);
+        if (!plan) return {};
+        // Evaluate all competing proofs on one read; reject ambiguous,
+        // changed, online, malformed and incomplete durable records.
+        auto row=CharacterDatabase.Query("SELECT IF(({}),1,0),IF(({}),1,0),IF(({}),1,0),IF(({}),1,0)",
+            X::ReservedBefore(*plan),X::Effect(*plan)+X::OfflineOwner(*plan),
+            X::ReservedTerminalProof(*plan,X::TerminalSlot::Retained),
+            X::CancelledBeforeDebit(*plan,X::TerminalSlot::Retained));
+        if (!row || row->GetRowCount()!=1) return {};
+        auto* f=row->Fetch();
+        unsigned count=0;
+        RecoveryState state=RecoveryState::Unverified;
+        constexpr RecoveryState states[]={RecoveryState::UnpaidReservation,RecoveryState::CommittedEffect,
+            RecoveryState::PaidRetained,RecoveryState::CancelledRetained};
+        for (unsigned i=0;i<4;++i)
+        {
+            if (f[i].IsNull()) return {};
+            auto value=f[i].Get<uint32>();
+            if (value>1) return {};
+            if (value==1) { ++count; state=states[i]; }
+        }
+        if (count!=1) return {};
+        return {state,std::move(plan)};
+    }
+
     // Only same-process pending successor releases may enter. Reconstruct
     // the exact journal and classify its terminal proof, then repeat the
     // chosen proof under the pool's exclusive publication gate. A missing
@@ -71,17 +107,12 @@ namespace IndividualProgressionProtectedPurchase
         admission={};
         auto op=CharacterDatabase.PendingCharacterHoldRelease(guid);
         if (!op) return Result::NotAuthorized;
-        auto plan=X::ReadPendingJournal(guid,account,X::RecoveryKind::Any);
-        if (!plan || plan->quote.operationId!=*op) return Result::PreconditionRejected;
-        auto row=CharacterDatabase.Query("SELECT IF(({}),1,0),IF(({}),1,0)",
-            X::ReservedTerminalProof(*plan,X::TerminalSlot::Retained),
-            X::CancelledBeforeDebit(*plan,X::TerminalSlot::Retained));
-        if (!row || row->GetRowCount()!=1 || row->Fetch()[0].IsNull() || row->Fetch()[1].IsNull())
+        auto inspected=InspectRetained(guid,account);
+        if (!inspected.plan || inspected.plan->quote.operationId!=*op ||
+            (inspected.state!=RecoveryState::PaidRetained && inspected.state!=RecoveryState::CancelledRetained))
             return Result::PreconditionRejected;
-        auto paid=row->Fetch()[0].Get<uint32>(), cancelled=row->Fetch()[1].Get<uint32>();
-        if (!((paid==1 && cancelled==0) || (paid==0 && cancelled==1)))
-            return Result::PreconditionRejected;
-        auto step=X::BuildRetainedRelease(*plan,paid?X::RetainedOutcome::Paid:X::RetainedOutcome::Cancelled);
+        auto step=X::BuildRetainedRelease(*inspected.plan,
+            inspected.state==RecoveryState::PaidRetained?X::RetainedOutcome::Paid:X::RetainedOutcome::Cancelled);
         auto result=CharacterDatabase.TryAdmitSuccessorAfterReleaseOnce(guid,*op,
             step.precondition,step.transaction,step.proof,admission);
         if (result==Result::VerifiedCommit && (!admission.Allowed() ||

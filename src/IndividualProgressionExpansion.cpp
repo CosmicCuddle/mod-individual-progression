@@ -1701,13 +1701,6 @@ public:
         static bool invoked=false;
         if (invoked) return;
         invoked=true;
-#if defined(COSMIC_PROTECTED_SUCCESSOR_LOGIN_API_VERSION)
-        // The previous process's ownership/quarantine state is unknown.
-        // Even an unchanged phase-59 row must remain for explicit
-        // reconciliation. Never run the legacy automatic release lane.
-        LOG_INFO("module","Alt Progression startup recovery: protected candidate retains prior-process purchase rows for explicit reconciliation");
-        return;
-#endif
         // Default OFF; do not silently commission a production schema.
         // Shared/cluster writers cannot be proven absent here.
         if (!sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalLoginSnapshot",false) ||
@@ -1726,6 +1719,61 @@ public:
             LOG_WARN("module","Alt Progression startup recovery: schema unavailable; retained purchases not released");
             return;
         }
+#if defined(COSMIC_PROTECTED_SUCCESSOR_LOGIN_API_VERSION)
+        // Previous-process ownership and quarantine cannot be reconstructed
+        // from durable SQL alone. Inspect every retained row, even an
+        // online/missing/deleted buyer, but NEVER release it at startup.
+        namespace Protected=IndividualProgressionProtectedPurchase;
+        auto retainedCount=CharacterDatabase.Query("SELECT COUNT(*) FROM ip_alt_active_operation");
+        if (!retainedCount || retainedCount->GetRowCount()!=1 || retainedCount->Fetch()[0].IsNull())
+        {
+            LOG_ERROR("module","Alt Progression recovery inspection unavailable; all retained purchases remain blocked");
+            return;
+        }
+        auto count=retainedCount->Fetch()[0].Get<uint64>();
+        if (!count) return;
+        if (count>256)
+        {
+            LOG_WARN("module","Alt Progression recovery: {} retained purchases exceed bounded review; no rows changed",count);
+            return;
+        }
+        auto retained=CharacterDatabase.Query(
+            "SELECT a.buyer_guid,o.buyer_account,a.operation_id FROM ip_alt_active_operation a"
+            " LEFT JOIN ip_alt_operation o ON o.operation_id=a.operation_id AND o.buyer_guid=a.buyer_guid"
+            " ORDER BY a.buyer_guid LIMIT 257");
+        if (!retained || retained->GetRowCount()!=count)
+        {
+            LOG_ERROR("module","Alt Progression recovery: retained row inventory changed/unavailable; no rows changed");
+            return;
+        }
+        unsigned unpaid=0,effect=0,paid=0,cancelled=0,unknown=0;
+        do
+        {
+            auto* f=retained->Fetch();
+            auto guid=f[0].Get<uint32>();
+            auto operation=f[2].Get<uint64>();
+            auto inspected=f[1].IsNull()?Protected::RecoveryInspection{}:
+                Protected::InspectRetained(guid,f[1].Get<uint32>());
+            char const* disposition="unverified";
+            if (inspected.plan && inspected.plan->quote.operationId==operation)
+            {
+                switch (inspected.state)
+                {
+                    case Protected::RecoveryState::UnpaidReservation: ++unpaid; disposition="unpaid reservation"; break;
+                    case Protected::RecoveryState::CommittedEffect: ++effect; disposition="committed effect without terminal proof"; break;
+                    case Protected::RecoveryState::PaidRetained: ++paid; disposition="paid retained"; break;
+                    case Protected::RecoveryState::CancelledRetained: ++cancelled; disposition="cancelled retained"; break;
+                    default: ++unknown; break;
+                }
+            }
+            else ++unknown;
+            LOG_WARN("module","Alt Progression recovery: character {} operation {}: {}; retained for explicit reconciliation",
+                guid,operation,disposition);
+        } while (retained->NextRow());
+        LOG_INFO("module","Alt Progression recovery read-only: {} unpaid, {} effect, {} paid, {} cancelled, {} unverified; no holds released",
+            unpaid,effect,paid,cancelled,unknown);
+        return;
+#else
         auto rows=CharacterDatabase.Query(
             "SELECT a.buyer_guid,o.buyer_account,o.service FROM ip_alt_active_operation a"
             " JOIN ip_alt_operation o ON o.operation_id=a.operation_id AND o.buyer_guid=a.buyer_guid"
@@ -1778,6 +1826,7 @@ public:
         } while (rows->NextRow());
         LOG_INFO("module","Alt Progression startup recovery: {} verified settlements, {} verified unpaid cancellations, {} held for review",
             recovered,cancelled,held);
+#endif
     }
 };
 #endif
