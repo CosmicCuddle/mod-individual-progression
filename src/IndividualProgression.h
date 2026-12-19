@@ -621,7 +621,7 @@ public:
         IndividualProgressionAltPurchase::Snapshot before;
     };
     std::optional<ControlledExpansionOffer> ReadControlledExpansionOffer(Player* player,uint8 era);
-    struct ControlledVanillaOffer
+    struct ControlledReferenceOffer
     {
         IndividualProgressionAltPurchase::Service service;
         IndividualProgressionAltTariff::Quote tariff;
@@ -630,6 +630,12 @@ public:
         uint64 preferenceRevision,authorizationRevision;
         IndividualProgressionAltPurchase::Snapshot before;
     };
+    using ControlledVanillaOffer=ControlledReferenceOffer;
+    using ControlledTravelOffer=ControlledReferenceOffer;
+    std::optional<ControlledTravelOffer> ReadControlledTravelOffer(Player* player);
+    bool QueueControlledTravelPurchase(Player* player,ControlledTravelOffer const& shown,
+        IndividualProgressionAltPurchase::Quote const& quote,uint32 purchaseEpoch,
+        bool exclusiveWritersVerified);
     std::optional<ControlledVanillaOffer> ReadControlledVanillaOffer(Player* player,
         IndividualProgressionAltPurchase::Service service);
     bool QueueControlledVanillaPurchase(Player* player,ControlledVanillaOffer const& shown,
@@ -748,10 +754,13 @@ private:
     void SetPaidExpansionFlag(Player* player, uint32 index, uint32 value);
     std::optional<IndividualProgressionAltPurchase::LiveExpansionPreimage> CaptureExpansionPurchasePreimage(Player* player);
     std::optional<IndividualProgressionAltPurchase::Snapshot> ReadControlledPurchaseSnapshot(Player* player,bool queued);
-    std::optional<ControlledVanillaOffer> ReadControlledVanillaOfferInternal(Player* player,
+    std::optional<ControlledReferenceOffer> ReadControlledReferenceOffer(Player* player,
         IndividualProgressionAltPurchase::Service service,bool queued);
+    bool HasUsefulAltFlightMaster(Player* player);
+    bool QueueControlledReferencePurchase(Player* player,ControlledReferenceOffer const& shown,
+        IndividualProgressionAltPurchase::Quote const& quote,uint32 purchaseEpoch,bool exclusiveWritersVerified);
     bool QueueControlledPurchasePlan(Player* player,IndividualProgressionAltPurchase::PreparedExpansion const& plan,
-        std::optional<ControlledVanillaOffer> vanilla);
+        std::optional<ControlledReferenceOffer> referenceOffer);
     std::unordered_map<uint32, uint8> _paidExpansionFlags;
     // Missing or invalid RAW settings are unknown, never free purchases.
     std::unordered_map<uint32, IndividualProgressionReceiptPolicy::Ledger> _paidExpansionLedgers;

@@ -14,6 +14,9 @@
 #include "IndividualProgression.h"
 #include "IndividualProgressionAltObservation.h"
 #include "IndividualProgressionAltTravelPolicy.h"
+#include "ConditionMgr.h"
+#include "DBCStores.h"
+#include "ReputationMgr.h"
 #if defined(COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION) && COSMIC_CACHED_PAID_EXPANSION_RECEIPT_API_VERSION >= 2
 #include "CharacterSessionLeases.h"
 #endif
@@ -763,17 +766,75 @@ IndividualProgression::ReadControlledExpansionOffer(Player* player,uint8 eraValu
 std::optional<IndividualProgression::ControlledVanillaOffer>
 IndividualProgression::ReadControlledVanillaOffer(Player* player,IndividualProgressionAltPurchase::Service service)
 {
-    return ReadControlledVanillaOfferInternal(player,service,false);
+    if (service!=IndividualProgressionAltPurchase::Service::NextTier &&
+        service!=IndividualProgressionAltPurchase::Service::Complete) return std::nullopt;
+    return ReadControlledReferenceOffer(player,service,false);
 }
 
-std::optional<IndividualProgression::ControlledVanillaOffer>
-IndividualProgression::ReadControlledVanillaOfferInternal(Player* player,
+std::optional<IndividualProgression::ControlledTravelOffer>
+IndividualProgression::ReadControlledTravelOffer(Player* player)
+{
+    return ReadControlledReferenceOffer(player,IndividualProgressionAltPurchase::Service::Travel,false);
+}
+
+bool IndividualProgression::HasUsefulAltFlightMaster(Player* player)
+{
+#if defined(COSMIC_OBJECT_VISIBILITY_SPAWN_QUERY_VERSION) && COSMIC_OBJECT_VISIBILITY_SPAWN_QUERY_VERSION >= 1
+    namespace T=IndividualProgressionAltTravel;
+    if (!player || !enabled || !player->IsInWorld() || isExcludedAccount(player) ||
+        !player->GetFactionTemplateEntry()) return false;
+    // The five spawn GUIDs are the verified v3.9 world rows (p.43).
+    // Inspect loaded templates/spawns, not arbitrary nearby NPCs; decline
+    // altered, conditional or ambiguous spawns instead of promising access.
+    constexpr uint32 spawnIds[]{23723,14323,39104,200818,202771};
+    auto events=WorldDatabase.Query("SELECT COUNT(*) FROM game_event_creature"
+        " WHERE guid IN (23723,14323,39104,200818,202771)");
+    if (!events || events->GetRowCount()!=1 || events->Fetch()[0].IsNull() ||
+        events->Fetch()[0].Get<uint64>()!=0) return false;
+    for (unsigned i=0;i<T::FlightMasters.size();++i)
+    {
+        auto const& flight=T::FlightMasters[i];
+        auto stage=flight.normalStage==6?PROGRESSION_AQ:PROGRESSION_PRE_TBC;
+        if (hasPassedProgression(player,stage)) continue;
+        auto const* spawn=sObjectMgr->GetCreatureData(spawnIds[i]);
+        auto const* proto=sObjectMgr->GetCreatureTemplate(flight.entry);
+        if (!spawn || !proto || spawn->id!=flight.entry || spawn->id2 || spawn->id3 ||
+            !spawn->dbData || spawn->poolId || spawn->spawnGroupId || spawn->ScriptId ||
+            spawn->phaseMask!=1 || spawn->spawnMask!=1 ||
+            !((spawn->npcflag?spawn->npcflag:proto->npcflag)&UNIT_NPC_FLAG_FLIGHTMASTER) ||
+            sObjectMgr->GetScriptName(proto->ScriptID)!=(flight.normalStage==6?"npc_ipp_naxx40":"npc_ipp_tbc") ||
+            !sConditionMgr->GetConditionsForObjectVisibility(flight.entry,0,spawnIds[i]).empty() ||
+            !sConditionMgr->GetConditionsForNotGroupedEntry(CONDITION_SOURCE_TYPE_CREATURE_RESPAWN,flight.entry).empty() ||
+            !sConditionMgr->GetConditionsForNotGroupedEntry(CONDITION_SOURCE_TYPE_CREATURE_RESPAWN,spawnIds[i]).empty())
+            continue;
+        auto const* faction=sFactionTemplateStore.LookupEntry(proto->faction);
+        if (!faction || Unit::GetFactionReactionTo(faction,player->GetFactionTemplateEntry())<=REP_HOSTILE)
+            continue;
+        if (auto const* rank=player->GetReputationMgr().GetForcedRankIfAny(faction);rank && *rank<=REP_HOSTILE)
+            continue;
+        if (auto const* reputation=sFactionStore.LookupEntry(faction->faction);
+            reputation && reputation->CanHaveReputation() &&
+            player->GetReputationMgr().GetRank(reputation)<=REP_HOSTILE)
+            continue;
+        if (sObjectMgr->GetNearestTaxiNode(spawn->posX,spawn->posY,spawn->posZ,spawn->mapid,
+            player->GetTeamId(true))==flight.taxiNode)
+            return true;
+    }
+#else
+    (void)player;
+#endif
+    return false;
+}
+
+std::optional<IndividualProgression::ControlledReferenceOffer>
+IndividualProgression::ReadControlledReferenceOffer(Player* player,
     IndividualProgressionAltPurchase::Service service,bool queued)
 {
 #if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2
     namespace P=IndividualProgressionAltPurchase;
     namespace T=IndividualProgressionAltTariff;
-    if (service!=P::Service::NextTier && service!=P::Service::Complete) return std::nullopt;
+    bool const travel=service==P::Service::Travel;
+    if (!travel && service!=P::Service::NextTier && service!=P::Service::Complete) return std::nullopt;
     auto before=ReadControlledPurchaseSnapshot(player,queued);
     if (!before) return std::nullopt;
     auto preference=CharacterDatabase.Query(
@@ -794,10 +855,22 @@ IndividualProgression::ReadControlledVanillaOfferInternal(Player* player,
     auto reference=mode==0?reports->begin():
         std::find_if(reports->begin(),reports->end(),[chosen](auto const& item){return item.guid==chosen;});
     if (reference==reports->end() || !reference->authorizationRevision) return std::nullopt;
-    uint8 ceiling=std::min<uint8>(reference->eligibleStage,7);
-    if (progressionLimit>0 && progressionLimit<ceiling) ceiling=static_cast<uint8>(progressionLimit);
-    auto tariff=T::MakeQuote(P::HighestStage(before->rewardedMarkers),ceiling,
-        service==P::Service::NextTier?T::Kind::Next:T::Kind::Complete);
+    uint8 ceiling=travel?reference->eligibleStage:std::min<uint8>(reference->eligibleStage,7);
+    if (!travel && progressionLimit>0 && progressionLimit<ceiling) ceiling=static_cast<uint8>(progressionLimit);
+    auto const start=P::HighestStage(before->rewardedMarkers);
+    std::optional<T::Quote> tariff;
+    if (travel)
+    {
+        namespace V=IndividualProgressionAltTravel;
+        if (!V::MayOffer(true,true,true,
+            before->travelOperation?V::Ownership::Confirmed:V::Ownership::Unowned,
+            {before->guid,reference->guid,before->account,before->account,ceiling,true},
+            HasUsefulAltFlightMaster(player))) return std::nullopt;
+        tariff=T::Quote{start,start,V::CostCopper,0,V::CostCopper};
+    }
+    else
+        tariff=T::MakeQuote(start,ceiling,
+            service==P::Service::NextTier?T::Kind::Next:T::Kind::Complete);
     if (!tariff || before->money<tariff->total) return std::nullopt;
     // Only the hidden IP markers belong to paid catch-up. Preserve
     // independent attunements and refuse missing or active marker quests.
@@ -807,7 +880,7 @@ IndividualProgression::ReadControlledVanillaOfferInternal(Player* player,
             return std::nullopt;
     auto current=CaptureExpansionPurchasePreimage(player);
     if (!current || !P::MatchesExpansionPreimage(*before,*current)) return std::nullopt;
-    return ControlledVanillaOffer{service,*tariff,ceiling,reference->guid,revision,
+    return ControlledReferenceOffer{service,*tariff,ceiling,reference->guid,revision,
         reference->authorizationRevision,std::move(*before)};
 #else
     (void)player; (void)service; (void)queued;
@@ -817,8 +890,8 @@ IndividualProgression::ReadControlledVanillaOfferInternal(Player* player,
 
 namespace
 {
-    bool SameVanillaOffer(IndividualProgression::ControlledVanillaOffer const& a,
-        IndividualProgression::ControlledVanillaOffer const& b)
+    bool SameReferenceOffer(IndividualProgression::ControlledReferenceOffer const& a,
+        IndividualProgression::ControlledReferenceOffer const& b)
     {
         return a.service==b.service && a.ceiling==b.ceiling && a.referenceGuid==b.referenceGuid &&
             a.preferenceRevision==b.preferenceRevision && a.authorizationRevision==b.authorizationRevision &&
@@ -832,6 +905,21 @@ namespace
 bool IndividualProgression::QueueControlledVanillaPurchase(Player* player,ControlledVanillaOffer const& shown,
     IndividualProgressionAltPurchase::Quote const& quote,uint32 purchaseEpoch,bool exclusiveWritersVerified)
 {
+    if (shown.service!=IndividualProgressionAltPurchase::Service::NextTier &&
+        shown.service!=IndividualProgressionAltPurchase::Service::Complete) return false;
+    return QueueControlledReferencePurchase(player,shown,quote,purchaseEpoch,exclusiveWritersVerified);
+}
+
+bool IndividualProgression::QueueControlledTravelPurchase(Player* player,ControlledTravelOffer const& shown,
+    IndividualProgressionAltPurchase::Quote const& quote,uint32 purchaseEpoch,bool exclusiveWritersVerified)
+{
+    if (shown.service!=IndividualProgressionAltPurchase::Service::Travel) return false;
+    return QueueControlledReferencePurchase(player,shown,quote,purchaseEpoch,exclusiveWritersVerified);
+}
+
+bool IndividualProgression::QueueControlledReferencePurchase(Player* player,ControlledReferenceOffer const& shown,
+    IndividualProgressionAltPurchase::Quote const& quote,uint32 purchaseEpoch,bool exclusiveWritersVerified)
+{
 #if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2
     namespace P=IndividualProgressionAltPurchase;
     namespace X=IndividualProgressionExclusiveExpansion;
@@ -839,8 +927,8 @@ bool IndividualProgression::QueueControlledVanillaPurchase(Player* player,Contro
         !player->GetSession()->IsAltProgressionOwnerCallback(player) ||
         !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false))
         return false;
-    auto fresh=ReadControlledVanillaOffer(player,shown.service);
-    if (!fresh || !SameVanillaOffer(shown,*fresh) ||
+    auto fresh=ReadControlledReferenceOffer(player,shown.service,false);
+    if (!fresh || !SameReferenceOffer(shown,*fresh) ||
         quote.service!=shown.service || quote.start!=shown.tariff.start || quote.target!=shown.tariff.target ||
         quote.ceiling!=shown.ceiling || quote.referenceGuid!=shown.referenceGuid ||
         quote.referenceVersion!=shown.preferenceRevision || quote.copper!=shown.tariff.total)
@@ -882,38 +970,40 @@ bool IndividualProgression::QueueControlledExpansionPurchase(Player* player,
 
 bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
     IndividualProgressionAltPurchase::PreparedExpansion const& plan,
-    std::optional<ControlledVanillaOffer> vanilla)
+    std::optional<ControlledReferenceOffer> referenceOffer)
 {
 #if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2
     namespace X=IndividualProgressionExclusiveExpansion;
     namespace P=IndividualProgressionAltPurchase;
     using Delivery=WorldSession::ControlledRelogDelivery;
     if (!player || !player->GetSession() || !player->GetSession()->IsAltProgressionOwnerCallback(player) ||
-        !X::Valid(plan) || X::Vanilla(plan.quote.service)!=vanilla.has_value() ||
-        (!vanilla && plan.quote.service!=P::Service::Tbc && plan.quote.service!=P::Service::Wrath))
+        !X::Valid(plan) ||
+        (X::Vanilla(plan.quote.service) || plan.quote.service==P::Service::Travel)!=referenceOffer.has_value() ||
+        (referenceOffer && referenceOffer->service!=plan.quote.service) ||
+        (!referenceOffer && plan.quote.service!=P::Service::Tbc && plan.quote.service!=P::Service::Wrath))
         return false;
     // Only immutable values survive logout; no Player or session pointer
     // is captured. Eligibility is checked again on the actual owner tick,
     // then the saved DB preimage and authority are rechecked in each SQL
     // transaction. This is not a caller that establishes writer coverage.
     return player->GetSession()->QueueControlledRelogSave(plan.quote.operationId,
-        [this,plan,vanilla](Player* current,uint64 operation)
+        [this,plan,referenceOffer](Player* current,uint64 operation)
         {
             if (!current || operation!=plan.quote.operationId ||
                 !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
                 !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
                 return false;
-            if (vanilla)
+            if (referenceOffer)
             {
-                auto fresh=ReadControlledVanillaOfferInternal(current,vanilla->service,true);
-                return fresh && SameVanillaOffer(*vanilla,*fresh);
+                auto fresh=ReadControlledReferenceOffer(current,referenceOffer->service,true);
+                return fresh && SameReferenceOffer(*referenceOffer,*fresh);
             }
             auto const era=static_cast<uint8>(plan.quote.service==P::Service::Tbc?Era::Tbc:Era::Wrath);
             auto live=CaptureExpansionPurchasePreimage(current);
             return live && P::MatchesExpansionPreimage(plan.before,*live) &&
                 CanPurchaseExpansion(current,era,plan.quote.copper)==PurchaseResult::Success;
         },
-        [this,plan,vanilla](WorldSession& session,uint64 operation,uint32 guid,uint32 account)
+        [this,plan,referenceOffer](WorldSession& session,uint64 operation,uint32 guid,uint32 account)
         {
             if (operation!=plan.quote.operationId || guid!=plan.quote.buyerGuid ||
                 account!=plan.quote.account || !session.HasVerifiedControlledRelogSave(operation,guid,account) ||
@@ -922,13 +1012,13 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
                 !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false) ||
                 !IsPaidExpansionActive() || !PaidExpansionStoreSaving())
                 return Delivery::Refused;
-            if (vanilla)
+            if (referenceOffer)
             {
-                if (!enabled || (progressionLimit>0 && progressionLimit<vanilla->ceiling))
-                    return Delivery::Refused;
-                auto authority=X::ReadLegacyAuthorization(vanilla->referenceGuid,account);
-                if (!authority || authority->revision!=vanilla->authorizationRevision ||
-                    authority->ceiling<vanilla->ceiling) return Delivery::Refused;
+                if (!enabled || (X::Vanilla(plan.quote.service) && progressionLimit>0 &&
+                    progressionLimit<referenceOffer->ceiling)) return Delivery::Refused;
+                auto authority=X::ReadLegacyAuthorization(referenceOffer->referenceGuid,account);
+                if (!authority || authority->revision!=referenceOffer->authorizationRevision ||
+                    authority->ceiling<referenceOffer->ceiling) return Delivery::Refused;
                 for (uint32 stage=plan.quote.start+1;stage<=plan.quote.target;++stage)
                     if (!sObjectMgr->GetQuestTemplate(66000+stage)) return Delivery::Refused;
                 // The durable transaction repeats reference preference,
@@ -945,7 +1035,7 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
             return Delivery::Uncertain;
         });
 #else
-    (void)player; (void)plan; (void)vanilla;
+    (void)player; (void)plan; (void)referenceOffer;
     return false;
 #endif
 }
