@@ -42,7 +42,7 @@ inline std::optional<std::uint32_t> RequestNumber(std::string_view text)
 
 struct Request
 {
-    std::string_view token;
+    std::string token;
     std::uint32_t number;
 };
 
@@ -56,7 +56,7 @@ inline std::optional<Request> ParseRequest(std::string_view wire)
     auto token = wire.substr(0, split);
     auto number = RequestNumber(wire.substr(split + 1));
     if (!ValidToken(token) || !number) return std::nullopt;
-    return Request{token, *number};
+    return Request{std::string(token), *number};
 }
 
 inline bool ValidName(std::string_view name)
