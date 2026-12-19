@@ -1,0 +1,92 @@
+// CosmicCuddle: protected dispatcher for the combined Core/IP candidate.
+#pragma once
+#include "IndividualProgressionExclusiveExpansionSql.h"
+#include "CharacterWriteFence.h"
+
+namespace IndividualProgressionProtectedPurchase
+{
+    namespace X=IndividualProgressionExclusiveExpansion;
+    namespace F=Acore::CharacterWriteOrdering::Fence;
+    using Result=decltype(CharacterDatabase)::PurchaseStepResult;
+    using Delivery=X::OfflineDelivery;
+
+    // Only immutable, server-built SQL may enter this lane. The caller
+    // must have verified final save, detachment and owner identity.
+    // Begin additionally requires the actual retired Core load epoch.
+    // Never call the old exclusive dispatcher as a fallback.
+    inline Delivery Deliver(X::Plan const& plan,X::ReferenceSelectionGuard const* guard=nullptr)
+    {
+        if (!X::Valid(plan)) return Delivery::Refused;
+        auto const guid=plan.quote.buyerGuid;
+        auto const op=plan.quote.operationId;
+        if (CharacterDatabase.BeginCharacterPurchaseProtection(guid,op)!=F::BeginResult::Protected)
+            return Delivery::Retained; // no assumption about another protected owner
+        auto finish=[&](Delivery desired)
+        {
+            auto end=CharacterDatabase.EndCharacterPurchaseProtection(guid,op);
+            if (end==F::EndResult::Ended) return desired;
+            return end==F::EndResult::UncertainOutcome?Delivery::Uncertain:Delivery::Retained;
+        };
+        auto submit=[&](X::OfflineStepSql const& step,F::Step kind,F::StepAuthorization* refusal=nullptr)
+        {
+            return CharacterDatabase.TryAuthorizedPurchaseStepOnce(guid,op,kind,
+                step.precondition,step.transaction,step.proof,refusal);
+        };
+        try
+        {
+            auto held=submit(X::BuildOfflineHold(plan,guard),F::Step::Hold);
+            if (held==Result::Uncertain) return Delivery::Uncertain;
+            if (held!=Result::VerifiedCommit)
+                return finish(held==Result::Busy?Delivery::BusyBeforeReservation:Delivery::Refused);
+            F::StepAuthorization refusal=F::StepAuthorization::Authorized;
+            auto paid=submit(X::BuildOfflineDebit(plan,guard,X::TerminalSlot::Retained),
+                F::Step::SettleDebit,&refusal);
+            if (paid==Result::VerifiedCommit) return finish(Delivery::Settled);
+            if (paid==Result::Uncertain || refusal==F::StepAuthorization::Uncertain)
+                return Delivery::Uncertain;
+            if (paid==Result::NotAuthorized && refusal!=F::StepAuthorization::Tainted &&
+                refusal!=F::StepAuthorization::Quarantined)
+                return Delivery::Retained;
+            // A verified hold, but no submitted/uncertain debit. Cancel
+            // with exact unchanged preimage; a tainted or quarantined
+            // buyer keeps the durable slot until safe successor release.
+            auto cancelled=submit(X::BuildOfflineCancel(plan,X::TerminalSlot::Retained),F::Step::Cancel);
+            if (cancelled==Result::VerifiedCommit) return finish(Delivery::Refused);
+            return cancelled==Result::Uncertain?Delivery::Uncertain:Delivery::Retained;
+        }
+        catch (...)
+        {
+            // No cleanup or repeated payment on an exception: preserve
+            // existing process and durable protection for reconciliation.
+            return Delivery::Uncertain;
+        }
+    }
+
+    // Only same-process pending successor releases may enter. Reconstruct
+    // the exact journal and classify its terminal proof, then repeat the
+    // chosen proof under the pool's exclusive publication gate. A missing
+    // or ambiguous result is never interpreted as absence of a hold.
+    inline Result AdmitRetainedSuccessor(uint32 guid,uint32 account,F::Admission& admission)
+    {
+        admission={};
+        auto op=CharacterDatabase.PendingCharacterHoldRelease(guid);
+        if (!op) return Result::NotAuthorized;
+        auto plan=X::ReadPendingJournal(guid,account,X::RecoveryKind::Any);
+        if (!plan || plan->quote.operationId!=*op) return Result::PreconditionRejected;
+        auto row=CharacterDatabase.Query("SELECT IF(({}),1,0),IF(({}),1,0)",
+            X::ReservedTerminalProof(*plan,X::TerminalSlot::Retained),
+            X::CancelledBeforeDebit(*plan,X::TerminalSlot::Retained));
+        if (!row || row->GetRowCount()!=1 || row->Fetch()[0].IsNull() || row->Fetch()[1].IsNull())
+            return Result::PreconditionRejected;
+        auto paid=row->Fetch()[0].Get<uint32>(), cancelled=row->Fetch()[1].Get<uint32>();
+        if (!((paid==1 && cancelled==0) || (paid==0 && cancelled==1)))
+            return Result::PreconditionRejected;
+        auto step=X::BuildRetainedRelease(*plan,paid?X::RetainedOutcome::Paid:X::RetainedOutcome::Cancelled);
+        auto result=CharacterDatabase.TryAdmitSuccessorAfterReleaseOnce(guid,*op,
+            step.precondition,step.transaction,step.proof,admission);
+        if (result==Result::VerifiedCommit && (!admission.Allowed() ||
+            admission.result!=F::AdmitResult::SuccessorAdmitted))
+            return Result::Uncertain;
+        return result;
+    }
+}
