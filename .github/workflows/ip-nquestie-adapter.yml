@@ -37,6 +37,8 @@ jobs:
           assert c.count("IndividualProgression.NQuestieSync.Enable = 0")==1
           for guard in ("receiver != player","session->GetPlayer() != player","session->IsHeadless()","session->PlayerLogout()","rate.Allow(","session->SendPacket(&packet)"):
               assert guard in a, guard
+          assert 'player->GetGUID(), player->GetGUID(), *reply, 0, "", "", 0, false' in a
+          assert 'LANG_ADDON, player, player, *reply' not in a
           for forbidden in ("RewardQuest(","UpdateProgressionState(","SetPaidExpansionFlag(","CharacterDatabase","WorldDatabase","SendSysMessage"):
               assert forbidden not in a, forbidden
           print("IP_NQUESTIE_WIRING_PASS source checks only")

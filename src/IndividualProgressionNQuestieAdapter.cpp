@@ -51,7 +51,11 @@ public:
         if (reply)
         {
             WorldPacket packet;
-            ChatHandler::BuildChatPacket(packet, CHAT_MSG_WHISPER, LANG_ADDON, player, player, *reply);
+            // Use the GUID overload deliberately: the WorldObject overload
+            // chooses SMSG_GM_MESSAGECHAT for accounts with GM chat RBAC.
+            // The NQIP1 addon reply must use the ordinary message envelope.
+            ChatHandler::BuildChatPacket(packet, CHAT_MSG_WHISPER, LANG_ADDON,
+                player->GetGUID(), player->GetGUID(), *reply, 0, "", "", 0, false);
             session->SendPacket(&packet);
         }
         return false;
