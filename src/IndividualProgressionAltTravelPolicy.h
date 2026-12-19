@@ -30,6 +30,15 @@ namespace IndividualProgressionAltTravel
         return false;
     }
 
+    // Core LoadCreatures copies template ScriptID into spawn ScriptId
+    // when no per-spawn override exists. A nonzero inherited value is
+    // therefore normal; only a different effective script is a blocker.
+    constexpr bool UsesExpectedSpawnScript(std::uint32_t templateScript,
+        std::uint32_t loadedSpawnScript)
+    {
+        return templateScript && (!loadedSpawnScript || loadedSpawnScript==templateScript);
+    }
+
     // All facts must come from the authoritative, fresh character/receipt
     // and actual creature/faction checks, not from client gossip arguments.
     enum class Ownership : std::uint8_t { Unknown, Unowned, Pending, Confirmed };

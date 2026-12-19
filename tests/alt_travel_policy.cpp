@@ -9,6 +9,11 @@ constexpr Visibility Valid(std::uint32_t entry)
 }
 constexpr Reference Ref{10, 20, 1, 1, 6, true};
 static_assert(CostCopper == 500000);
+static_assert(UsesExpectedSpawnScript(42,0));
+static_assert(UsesExpectedSpawnScript(42,42)); // loaded inherited template script
+static_assert(!UsesExpectedSpawnScript(42,43)); // different override
+static_assert(!UsesExpectedSpawnScript(0,0));
+static_assert(!UsesExpectedSpawnScript(0,42));
 static_assert(MayUnphase(Valid(10583)));
 static_assert(MayUnphase(Valid(16227)));
 static_assert(MayUnphase(Valid(22931)));

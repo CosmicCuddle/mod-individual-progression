@@ -799,7 +799,8 @@ bool IndividualProgression::HasUsefulAltFlightMaster(Player* player)
         auto const* spawn=sObjectMgr->GetCreatureData(spawnIds[i]);
         auto const* proto=sObjectMgr->GetCreatureTemplate(flight.entry);
         if (!spawn || !proto || spawn->id!=flight.entry || spawn->id2 || spawn->id3 ||
-            !spawn->dbData || spawn->poolId || spawn->spawnGroupId || spawn->ScriptId ||
+            !spawn->dbData || spawn->poolId || spawn->spawnGroupId ||
+            !T::UsesExpectedSpawnScript(proto->ScriptID,spawn->ScriptId) ||
             spawn->phaseMask!=1 || spawn->spawnMask!=1 ||
             !((spawn->npcflag?spawn->npcflag:proto->npcflag)&UNIT_NPC_FLAG_FLIGHTMASTER) ||
             sObjectMgr->GetScriptName(proto->ScriptID)!=(flight.normalStage==6?"npc_ipp_naxx40":"npc_ipp_tbc") ||
