@@ -50,6 +50,26 @@ int main()
     // Final result delivery checks the exact already reconciled Player.
     Quote expansion{101,1,42,9,Service::Tbc,7,7,0,0,0,4,5,25000000};
     Snapshot before{1,42,30000000,StageBit(7),0,0,true,"0 0 0 1 0 0 0 0 "};
+    auto candidate=PrepareConfirmedRelog(101,9,4,1,42,Service::Tbc,7,7,0,0,0,25000000,before,123);
+    assert(candidate && candidate->quote.policyVersion==ControlledRelogPolicyRevision &&
+        candidate->quote.stateVersion==4 && candidate->after.money==5000000 &&
+        candidate->after.rewardedMarkers==before.rewardedMarkers);
+    assert(!PrepareConfirmedRelog(101,9,4,1,43,Service::Tbc,7,7,0,0,0,25000000,before,123));
+    assert(!PrepareConfirmedRelog(101,9,4,1,42,Service::Tbc,7,8,0,0,0,25000000,before,123));
+    assert(!PrepareConfirmedRelog(101,101,4,1,42,Service::Tbc,7,7,0,0,0,25000000,before,123));
+    assert(!PrepareConfirmedRelog(101,9,0,1,42,Service::Tbc,7,7,0,0,0,25000000,before,123));
+    assert(!PrepareConfirmedRelog(101,9,4,1,42,Service::Tbc,7,7,0,0,0,24999999,before,123));
+    Snapshot alt{1,42,70000000,0,0,0,true,"0 0 0 1 0 0 0 0 "};
+    auto next=PrepareConfirmedRelog(102,9,5,1,42,Service::NextTier,0,1,7,2,3,1500000,alt,123);
+    assert(next && next->after.money==68500000 && next->after.purchasedMarkers==StageBit(1));
+    auto bundle=PrepareConfirmedRelog(103,9,6,1,42,Service::Complete,0,7,7,2,3,36225000,alt,123);
+    assert(bundle && bundle->after.money==33775000 && bundle->after.purchasedMarkers==127);
+    auto travel=PrepareConfirmedRelog(104,9,7,1,42,Service::Travel,0,0,6,2,3,500000,alt,123);
+    assert(travel && travel->after.travelOperation==104 && travel->after.money==69500000);
+    assert(!PrepareConfirmedRelog(104,9,7,1,42,Service::Travel,0,0,5,2,3,500000,alt,123));
+    Snapshot late{1,42,100000000,StageBit(13),0,0,true,"1 0 0 1 25000000 123 0 0 "};
+    auto wrath=PrepareConfirmedRelog(105,9,8,1,42,Service::Wrath,13,13,0,0,0,75000000,late,124);
+    assert(wrath && wrath->after.money==25000000 && wrath->after.rewardedMarkers==late.rewardedMarkers);
     auto after=ExpectedAfter(expansion,before,123);
     assert(after);
     PreparedExpansion plan{expansion,before,*after,123};

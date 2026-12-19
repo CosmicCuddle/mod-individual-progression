@@ -58,6 +58,31 @@ namespace IndividualProgressionAltPurchase
         std::uint32_t purchaseEpoch;
     };
 
+    // Construct the actual purchase plan from an issued confirmation
+    // identity and a freshly verified server offer. No mutation here.
+    // Caller must still match the identity to the current owner callback.
+    inline std::optional<PreparedExpansion> PrepareConfirmedRelog(
+        std::uint64_t operation,std::uint64_t epoch,std::uint64_t sequence,
+        std::uint32_t guid,std::uint32_t account,Service service,
+        std::uint8_t start,std::uint8_t target,std::uint8_t ceiling,
+        std::uint32_t reference,std::uint64_t preferenceRevision,
+        std::uint32_t copper,Snapshot const& before,std::uint32_t purchaseEpoch)
+    {
+        if (!purchaseEpoch || operation==epoch ||
+            !before.expansionRowPresent ||
+            !IndividualProgressionReceiptPolicy::DecodeRaw(before.expansionRaw,true))
+            return std::nullopt;
+        if ((service==Service::Tbc || service==Service::Wrath) && ceiling)
+            return std::nullopt;
+        if (service==Service::Travel && (ceiling<6 || ceiling>18))
+            return std::nullopt;
+        Quote q{operation,guid,account,epoch,service,start,target,ceiling,
+            reference,preferenceRevision,sequence,ControlledRelogPolicyRevision,copper};
+        auto after=ExpectedAfter(q,before,purchaseEpoch);
+        if (!after) return std::nullopt;
+        return PreparedExpansion{q,before,std::move(*after),purchaseEpoch};
+    }
+
     // Side-effect-free preparation only. The adapter must produce fresh
     // server-side quote revisions and verify durable ownership, reservation
     // exclusion, and exact DB preimage under its writer fence. No success

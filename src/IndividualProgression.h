@@ -642,6 +642,13 @@ public:
     bool QueueControlledVanillaPurchase(Player* player,ControlledVanillaOffer const& shown,
         IndividualProgressionAltPurchase::Quote const& quote,uint32 purchaseEpoch,
         bool exclusiveWritersVerified);
+#define COSMIC_IP_CONFIRMED_RELOG_PLAN_API_VERSION 1
+    // Only the exact consumed NPC confirmation can allocate this plan.
+    // Writer coverage must still be established before queueing delivery.
+    std::optional<IndividualProgressionAltPurchase::PreparedExpansion> PrepareConfirmedRelogPurchase(
+        Player* player,ControlledExpansionOffer const& shown);
+    std::optional<IndividualProgressionAltPurchase::PreparedExpansion> PrepareConfirmedRelogPurchase(
+        Player* player,ControlledReferenceOffer const& shown);
     // Controlled relog path for an exact server-authorized expansion quote.
     // Writer exclusion and quote authority must be established by caller;
     // this method never treats the feature switch as evidence of either.

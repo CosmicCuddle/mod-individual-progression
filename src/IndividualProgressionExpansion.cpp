@@ -917,6 +917,68 @@ bool IndividualProgression::QueueControlledTravelPurchase(Player* player,Control
     return QueueControlledReferencePurchase(player,shown,quote,purchaseEpoch,exclusiveWritersVerified);
 }
 
+namespace
+{
+    std::optional<uint32> ControlledPurchaseEpoch()
+    {
+        auto now=std::time(nullptr);
+        if (now<=0 || static_cast<uint64>(now)>std::numeric_limits<uint32>::max())
+            return std::nullopt;
+        return static_cast<uint32>(now);
+    }
+}
+
+std::optional<IndividualProgressionAltPurchase::PreparedExpansion>
+IndividualProgression::PrepareConfirmedRelogPurchase(Player* player,ControlledExpansionOffer const& shown)
+{
+#if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_QUOTE_IDENTITY_VERSION)
+    namespace P=IndividualProgressionAltPurchase;
+    namespace X=IndividualProgressionExclusiveExpansion;
+    if (!player || !player->GetSession() || !player->GetSession()->IsAltProgressionOwnerCallback(player))
+        return std::nullopt;
+    auto fresh=ReadControlledExpansionOffer(player,shown.era);
+    if (!fresh || fresh->era!=shown.era || fresh->copper!=shown.copper ||
+        !P::SameSnapshot(shown.before,fresh->before)) return std::nullopt;
+    auto epoch=ControlledPurchaseEpoch();
+    if (!epoch) return std::nullopt;
+    auto id=player->GetSession()->AllocateControlledQuoteIdentity(player,shown.era);
+    if (!id) return std::nullopt;
+    auto service=static_cast<Era>(shown.era)==Era::Tbc?P::Service::Tbc:P::Service::Wrath;
+    uint8 stage=service==P::Service::Tbc?7:13;
+    auto plan=P::PrepareConfirmedRelog(id->operationId,id->sessionEpoch,id->stateVersion,id->guid,id->account,
+        service,stage,stage,0,0,0,shown.copper,shown.before,*epoch);
+    return plan && X::Valid(*plan)?plan:std::nullopt;
+#else
+    (void)player; (void)shown;
+    return std::nullopt;
+#endif
+}
+
+std::optional<IndividualProgressionAltPurchase::PreparedExpansion>
+IndividualProgression::PrepareConfirmedRelogPurchase(Player* player,ControlledReferenceOffer const& shown)
+{
+#if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_QUOTE_IDENTITY_VERSION)
+    namespace P=IndividualProgressionAltPurchase;
+    namespace X=IndividualProgressionExclusiveExpansion;
+    if (!player || !player->GetSession() || !player->GetSession()->IsAltProgressionOwnerCallback(player))
+        return std::nullopt;
+    auto fresh=ReadControlledReferenceOffer(player,shown.service,false);
+    if (!fresh || !SameReferenceOffer(shown,*fresh)) return std::nullopt;
+    auto epoch=ControlledPurchaseEpoch();
+    if (!epoch) return std::nullopt;
+    auto id=player->GetSession()->AllocateControlledQuoteIdentity(player,
+        static_cast<uint8>(16+static_cast<uint8>(shown.service)));
+    if (!id) return std::nullopt;
+    auto plan=P::PrepareConfirmedRelog(id->operationId,id->sessionEpoch,id->stateVersion,id->guid,id->account,
+        shown.service,shown.tariff.start,shown.tariff.target,shown.ceiling,shown.referenceGuid,
+        shown.preferenceRevision,shown.tariff.total,shown.before,*epoch);
+    return plan && X::Valid(*plan)?plan:std::nullopt;
+#else
+    (void)player; (void)shown;
+    return std::nullopt;
+#endif
+}
+
 bool IndividualProgression::QueueControlledReferencePurchase(Player* player,ControlledReferenceOffer const& shown,
     IndividualProgressionAltPurchase::Quote const& quote,uint32 purchaseEpoch,bool exclusiveWritersVerified)
 {
