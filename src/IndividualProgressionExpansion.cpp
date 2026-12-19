@@ -972,7 +972,7 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
     IndividualProgressionAltPurchase::PreparedExpansion const& plan,
     std::optional<ControlledReferenceOffer> referenceOffer)
 {
-#if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2
+#if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2 && defined(COSMIC_CONTROLLED_RELOG_QUOTE_IDENTITY_VERSION)
     namespace X=IndividualProgressionExclusiveExpansion;
     namespace P=IndividualProgressionAltPurchase;
     using Delivery=WorldSession::ControlledRelogDelivery;
@@ -981,6 +981,14 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
         (X::Vanilla(plan.quote.service) || plan.quote.service==P::Service::Travel)!=referenceOffer.has_value() ||
         (referenceOffer && referenceOffer->service!=plan.quote.service) ||
         (!referenceOffer && plan.quote.service!=P::Service::Tbc && plan.quote.service!=P::Service::Wrath))
+        return false;
+    auto const& q=plan.quote;
+    uint8 const serviceToken=referenceOffer?
+        static_cast<uint8>(16+static_cast<uint8>(q.service)):
+        static_cast<uint8>(q.service==P::Service::Tbc?Era::Tbc:Era::Wrath);
+    if (q.policyVersion!=P::ControlledRelogPolicyRevision ||
+        !player->GetSession()->MatchesControlledQuoteIdentity(player,
+            {q.operationId,q.sessionEpoch,q.stateVersion,q.buyerGuid,q.account,serviceToken}))
         return false;
     // Only immutable values survive logout; no Player or session pointer
     // is captured. Eligibility is checked again on the actual owner tick,

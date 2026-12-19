@@ -11,8 +11,16 @@ namespace IndividualProgressionAltPurchase
     enum class Service : std::uint8_t { Travel, NextTier, Complete, Tbc, Wrath };
     enum class State : std::uint8_t { Empty, Pending, Uncertain, Committed, Rejected };
 
-    // Server-generated snapshot only. Each nonzero version is a fresh
-    // authoritative revision, not a client-provided number or raw marker.
+    // Controlled-relog policy contract revision. Bump on a changed
+    // tariff/shape/eligibility contract; dynamic eligibility and config
+    // still require exact revalidation, not merely a matching revision.
+    inline constexpr std::uint64_t ControlledRelogPolicyRevision=1;
+
+    // Server-generated snapshot only. Managed lane uses its durable
+    // lease/write revisions. Controlled-relog lane uses a server-issued
+    // attachment epoch and nonreused confirmed offer sequence identifying
+    // the captured exact preimage, not a global character DB row version.
+    // Neither substitutes for the exact preimage or writer exclusion.
     struct Quote
     {
         std::uint64_t operationId;
