@@ -1052,12 +1052,20 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
         !player->GetSession()->MatchesControlledQuoteIdentity(player,
             {q.operationId,q.sessionEpoch,q.stateVersion,q.buyerGuid,q.account,serviceToken}))
         return false;
+    // Freeze the reference input set on the consumed confirmation,
+    // before logout. A later valid-looking but different receipt or
+    // candidate set must not silently replace the confirmed selection.
+    std::optional<X::ReferenceSelectionGuard> guard;
+    if (referenceOffer)
+    {
+        guard=X::CaptureReferenceSelection(plan,referenceOffer->authorizationRevision,
+            static_cast<uint8>(progressionLimit>0?std::min<uint32>(progressionLimit,18):0));
+        if (!guard) return false;
+    }
     // Only immutable values survive logout; no Player or session pointer
-    // is captured. Eligibility is checked again on the actual owner tick,
-    // then the saved DB preimage and authority are rechecked in each SQL
-    // transaction. This is not a caller that establishes writer coverage.
+    // is captured. This is not a caller that establishes writer coverage.
     return player->GetSession()->QueueControlledRelogSave(plan.quote.operationId,
-        [this,plan,referenceOffer](Player* current,uint64 operation)
+        [this,plan,referenceOffer,guard](Player* current,uint64 operation)
         {
             if (!current || operation!=plan.quote.operationId ||
                 !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
@@ -1066,14 +1074,19 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
             if (referenceOffer)
             {
                 auto fresh=ReadControlledReferenceOffer(current,referenceOffer->service,true);
-                return fresh && SameReferenceOffer(*referenceOffer,*fresh);
+                if (!fresh || !SameReferenceOffer(*referenceOffer,*fresh) || !guard)
+                    return false;
+                auto proof=CharacterDatabase.Query("SELECT IF((1{}),1,0)",
+                    X::ExactReferenceSelection(plan,&*guard));
+                return proof && proof->GetRowCount()==1 && !proof->Fetch()[0].IsNull() &&
+                    proof->Fetch()[0].Get<uint32>()==1;
             }
             auto const era=static_cast<uint8>(plan.quote.service==P::Service::Tbc?Era::Tbc:Era::Wrath);
             auto live=CaptureExpansionPurchasePreimage(current);
             return live && P::MatchesExpansionPreimage(plan.before,*live) &&
                 CanPurchaseExpansion(current,era,plan.quote.copper)==PurchaseResult::Success;
         },
-        [this,plan,referenceOffer](WorldSession& session,uint64 operation,uint32 guid,uint32 account)
+        [this,plan,referenceOffer,guard](WorldSession& session,uint64 operation,uint32 guid,uint32 account)
         {
             if (operation!=plan.quote.operationId || guid!=plan.quote.buyerGuid ||
                 account!=plan.quote.account || !session.HasVerifiedControlledRelogSave(operation,guid,account) ||
@@ -1082,17 +1095,13 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
                 !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false) ||
                 !IsPaidExpansionActive() || !PaidExpansionStoreSaving())
                 return Delivery::Refused;
-            std::optional<X::ReferenceSelectionGuard> guard;
             if (referenceOffer)
             {
-                if (!enabled || (X::Vanilla(plan.quote.service) && progressionLimit>0 &&
+                if (!guard || !enabled || (X::Vanilla(plan.quote.service) && progressionLimit>0 &&
                     progressionLimit<referenceOffer->ceiling)) return Delivery::Refused;
-                // Re-resolve the saved selection after detachment. Guard
-                // all candidate inputs at reservation and debit; never
-                // rely on an earlier UI or detached read alone.
-                guard=X::CaptureReferenceSelection(plan,referenceOffer->authorizationRevision,
-                    static_cast<uint8>(progressionLimit>0?std::min<uint32>(progressionLimit,18):0));
-                if (!guard) return Delivery::Refused;
+                // Do not recapture a replacement snapshot after detach.
+                // Reservation and debit independently test the original
+                // confirmed guard under the exclusive SQL boundary.
                 for (uint32 stage=plan.quote.start+1;stage<=plan.quote.target;++stage)
                     if (!sObjectMgr->GetQuestTemplate(66000+stage)) return Delivery::Refused;
                 // The durable transaction repeats reference preference,
