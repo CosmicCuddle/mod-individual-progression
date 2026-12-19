@@ -1,6 +1,7 @@
 // CosmicCuddle: diagnostic persisted observations, NOT reference authority.
 #pragma once
 #include "IndividualProgressionReceiptPolicy.h"
+#include "IndividualProgressionEarnedAuthority.h"
 #include <array>
 #include <optional>
 #include <string_view>
@@ -14,26 +15,10 @@ namespace IndividualProgressionAltObservation
         bool exactJournal=false;
         std::string_view bytes{};
     };
-    // Default IP route only; a custom boss/quest or a forced hidden marker
-    // is not silently accepted as natural evidence.
-    constexpr std::array<U32,19> Boss{{0,11502,301000,11583,0,0,15727,351019,0,
-        15690,19622,0,22917,25315,15990,33288,34564,36597,39863}};
-    constexpr U32 QuestBit(U32 id)
-    {
-        switch (id)
-        {
-            case 8743: return 1;
-            case 108743: return 2;
-            case 108744: return 4;
-            case 10259: return 8;
-            default: return 0;
-        }
-    }
-    constexpr bool QuestForStage(U8 stage,U32 id)
-    {
-        return (stage==4 && (id==8743 || id==108743)) ||
-            (stage==5 && id==108744) || (stage==8 && id==10259);
-    }
+    // Share the exact default event catalogue; these rows remain diagnostic.
+    using IndividualProgressionEarnedAuthority::Boss;
+    using IndividualProgressionEarnedAuthority::QuestBit;
+    using IndividualProgressionEarnedAuthority::QuestForStage;
     inline std::optional<U32> Decode(Row const& row,U32 account,bool quest,
         U32 markers,U32 questRewards)
     {

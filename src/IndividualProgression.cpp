@@ -3,6 +3,7 @@
 */
 
 #include "IndividualProgression.h"
+#include "IndividualProgressionEarnedAuthority.h"
 #include "IndividualProgressionCapitalReputation.h"
 #include "IndividualProgressionGroupPolicy.h"
 #include "IndividualProgressionF14LoginPolicy.h"
@@ -1368,6 +1369,24 @@ namespace
             player->GetMap()!=killed->GetMap() ||
             stage<PROGRESSION_MOLTEN_CORE || stage>PROGRESSION_WOTLK_TIER_5 ||
             !sIndividualProgression->IsAutomaticGrantAllowed(player,static_cast<uint8>(stage)))
+            return;
+        // The existing stage-grant route is unchanged. For diagnostic
+        // evidence, independently check the defeated creature's actual loot
+        // recipient/group and each participant's eligibility for that kill.
+        // A normal session and loot credit are NOT proof of natural origin.
+        namespace E=IndividualProgressionEarnedAuthority;
+        auto* creditedGroup=killed->GetLootRecipientGroup();
+        bool const attributed=creditedGroup ?
+            actualKiller->GetGroup()==creditedGroup && player->GetGroup()==creditedGroup :
+            player==actualKiller && killed->GetLootRecipient()==actualKiller;
+        E::BossCredit const credit{
+            killed->hasLootRecipient() && killed->IsDamageEnoughForLootingAndReward() &&
+                !killed->IsLootRewardDisabled() &&
+                !(killed->IsPet() && killed->GetOwnerGUID().IsPlayer()),
+            attributed,
+            actualKiller->IsAtLootRewardDistance(killed),
+            player->IsAtLootRewardDistance(killed)};
+        if (!E::MayObserveBoss(static_cast<uint8>(stage),killed->GetEntry(),credit))
             return;
         (void)player->RecordAltProgressionObservation(false,static_cast<uint8>(stage),killed->GetEntry());
 #endif
