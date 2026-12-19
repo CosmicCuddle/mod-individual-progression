@@ -18,11 +18,16 @@ std::uint64_t Now()
         std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
-IPNQuestie::State Snapshot(Player* player)
+IPNQuestie::State Snapshot(Player* player, bool rewards)
 {
+    std::uint32_t mask = 0;
+    if (rewards)
+        for (std::uint32_t stage = 1; stage <= 18; ++stage)
+            if (player->GetQuestRewardStatus(66000 + stage))
+                mask |= 1u << (stage - 1);
     return {sIndividualProgression->GetPlayerProgressionFromQuests(player),
         sIndividualProgression->GetEffectiveProgression(player),
-        sIndividualProgression->progressionLimit, sIndividualProgression->enabled};
+        sIndividualProgression->progressionLimit, sIndividualProgression->enabled, mask};
 }
 
 bool Enabled()
@@ -41,6 +46,7 @@ class Subscribers
         ObjectGuid guid;
         WorldSession* session; // identity comparison only; never dereference a stored pointer
         std::string token;
+        bool rewards;
         IPNQuestie::State state;
         std::uint64_t renewed;
     };
@@ -50,11 +56,11 @@ class Subscribers
     static constexpr std::size_t Capacity = 16384;
 public:
     void Subscribe(Player* player, WorldSession* session, std::string const& token,
-        IPNQuestie::State state, std::uint64_t now)
+        bool rewards, IPNQuestie::State state, std::uint64_t now)
     {
         auto key = player->GetGUID().GetRawValue();
         if (!key || (entries.size() >= Capacity && entries.find(key) == entries.end())) return;
-        entries.insert_or_assign(key, Entry{player->GetGUID(), session, token, state, now});
+        entries.insert_or_assign(key, Entry{player->GetGUID(), session, token, rewards, state, now});
     }
     void Forget(Player* player)
     {
@@ -95,7 +101,7 @@ public:
             if (!session || session->GetPlayer() != player || session->IsHeadless() ||
                 session->PlayerLogout() || !player->IsInWorld() ||
                 (player->HasAura(1852) && !player->IsGameMaster())) continue;
-            auto state = Snapshot(player);
+            auto state = Snapshot(player, sub.rewards);
             if (IPNQuestie::SameState(state, sub.state)) continue;
             auto hint = IPNQuestie::BuildHint(sub.token, player->GetName());
             if (!hint) continue;
@@ -145,12 +151,12 @@ public:
 
         // Read only the interactive session owner; no arbitrary target,
         // account lookup, SQL writes or new entitlement interpretation.
-        auto state = Snapshot(player);
+        auto state = Snapshot(player, request->rewards);
         auto reply = IPNQuestie::BuildReply(*request, player->GetName(), state);
         if (reply)
         {
             WorldPacket packet;
-            subscribers.Subscribe(player, session, request->token, state, now);
+            subscribers.Subscribe(player, session, request->token, request->rewards, state, now);
             // Use the GUID overload deliberately: the WorldObject overload
             // chooses SMSG_GM_MESSAGECHAT for accounts with GM chat RBAC.
             // The NQIP1 addon reply must use the ordinary message envelope.
