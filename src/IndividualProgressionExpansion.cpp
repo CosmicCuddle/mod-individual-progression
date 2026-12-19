@@ -1111,7 +1111,15 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
                 // The durable transaction repeats reference preference,
                 // authority and exact buyer snapshot predicates.
             }
-            switch (X::DeliverReservedOffline(plan,true,guard?&*guard:nullptr))
+#if defined(COSMIC_PROTECTED_SUCCESSOR_LOGIN_API_VERSION)
+            // The matched Core now binds the exact Player epoch through
+            // final save and detachment. Never fall back to the legacy
+            // exclusive SQL dispatcher if the protected path refuses.
+            auto outcome=IndividualProgressionProtectedPurchase::Deliver(plan,guard?&*guard:nullptr);
+#else
+            auto outcome=X::DeliverReservedOffline(plan,true,guard?&*guard:nullptr);
+#endif
+            switch (outcome)
             {
                 case X::OfflineDelivery::Settled: return Delivery::Settled;
                 case X::OfflineDelivery::Retained: return Delivery::Retained;
