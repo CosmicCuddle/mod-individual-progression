@@ -621,6 +621,7 @@ public:
         IndividualProgressionAltPurchase::Snapshot before;
     };
     std::optional<ControlledExpansionOffer> ReadControlledExpansionOffer(Player* player,uint8 era);
+#define COSMIC_IP_CONTROLLED_REFERENCE_OFFER_API_VERSION 1
     struct ControlledReferenceOffer
     {
         IndividualProgressionAltPurchase::Service service;
