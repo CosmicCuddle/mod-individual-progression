@@ -118,4 +118,41 @@ namespace IndividualProgressionEarnedAuthority
         U8 finals=static_cast<U8>(((bosses&StageBit(7))?1u:0u)|((bosses&StageBit(13))?2u:0u));
         return EarnedAuthority{c.guid,c.account,ceiling,finals,s.revision};
     }
+
+    // One row from a successful, complete, GUID-ordered same-account read.
+    // The database adapter must prove completeness and distinguish absence
+    // of a natural ledger from a failed read. No legacy/receipt merging here.
+    struct NaturalAccountRow
+    {
+        CurrentCharacter character;
+        NaturalSnapshot natural;
+    };
+
+    // Project every alternative, including verified zero-evidence rows.
+    // Do not select a reference or apply access/tariff caps here; DEV-01 owns
+    // those consumers. Malformed/foreign/duplicate input fails the entire
+    // candidate read, rather than silently selecting from a partial account.
+    inline std::optional<std::vector<EarnedAuthority>> ProjectNaturalAccount(
+        U32 buyer,U32 account,std::vector<NaturalAccountRow> const& rows)
+    {
+        if (!buyer || !account || rows.empty() || rows.size()>256)
+            return std::nullopt;
+        U32 previous=0;
+        bool foundBuyer=false;
+        std::vector<EarnedAuthority> result;
+        result.reserve(rows.size()-1);
+        for (auto const& row:rows)
+        {
+            auto const& c=row.character;
+            if (c.account!=account || c.guid<=previous)
+                return std::nullopt;
+            previous=c.guid;
+            auto proof=EvaluateNatural(c,row.natural);
+            if (!proof) return std::nullopt;
+            if (c.guid==buyer) foundBuyer=true;
+            else result.push_back(*proof);
+        }
+        if (!foundBuyer) return std::nullopt;
+        return result;
+    }
 }
