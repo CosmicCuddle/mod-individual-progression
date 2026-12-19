@@ -51,6 +51,21 @@ namespace IPAqualQuintessence
 
         bool Frozen() const { return _frozen; }
         unsigned RuneMask() const { return _runes; }
+        unsigned EternalUses() const { return _eternalUses; }
+
+        bool CanEternalDouse(unsigned rune, bool ownsItem) const
+        {
+            return _frozen && ownsItem && rune < RuneCount && !(_runes & (1u << rune));
+        }
+
+        bool RecordEternalDouse(unsigned rune, bool ownsItem)
+        {
+            if (!CanEternalDouse(rune, ownsItem))
+                return false;
+            ++_eternalUses;
+            _runes |= 1u << rune;
+            return true;
+        }
         std::vector<Share> const& Shares() const { return _shares; }
 
         unsigned Remaining(CharacterId id) const
@@ -85,7 +100,7 @@ namespace IPAqualQuintessence
 
         // Restore into a fresh instance only. Validate identity, allocations,
         // use counts and rune completion together; no partial restore.
-        bool Restore(std::vector<Share> const& saved, unsigned mask)
+        bool Restore(std::vector<Share> const& saved, unsigned mask, unsigned eternalUses = 0)
         {
             if (_frozen || saved.empty() || saved.size() > MaxRaidMembers ||
                 mask >= (1u << RuneCount))
@@ -110,9 +125,10 @@ namespace IPAqualQuintessence
             unsigned doused = 0;
             for (unsigned i = 0; i < RuneCount; ++i)
                 doused += (mask >> i) & 1u;
-            if (used != doused)
+            if (eternalUses > RuneCount || used + eternalUses != doused)
                 return false;
             candidate._runes = mask;
+            candidate._eternalUses = eternalUses;
             *this = std::move(candidate);
             return true;
         }
@@ -120,6 +136,7 @@ namespace IPAqualQuintessence
     private:
         bool _frozen = false;
         unsigned _runes = 0;
+        unsigned _eternalUses = 0;
         std::vector<Share> _shares;
     };
 }
