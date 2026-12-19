@@ -1,0 +1,75 @@
+name: N-Questie pinned Core native object compatibility
+on:
+  push:
+    branches: [feature/nquestie-silent-adapter-20261219]
+    paths:
+      - 'src/IndividualProgressionNQuestie*'
+      - 'src/IndividualProgression_loader.cpp'
+      - '.github/workflows/ip-nquestie-core-objects.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core-objects:
+    if: github.ref == 'refs/heads/feature/nquestie-silent-adapter-20261219'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact public Core baseline
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/azerothcore-wotlk
+          ref: a7e2b9a9c2f1d93f4947c79982b693d5aa9bde6b
+          path: core
+          persist-credentials: false
+      - name: Checkout exact adapter candidate as module
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: core/modules/mod-individual-progression
+          persist-credentials: false
+      - name: Verify exact source references
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C core rev-parse HEAD)" = a7e2b9a9c2f1d93f4947c79982b693d5aa9bde6b
+          test "$(git -C core/modules/mod-individual-progression rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C core/modules/mod-individual-progression status --porcelain)" = ""
+          echo "CORE_REF=$(git -C core rev-parse HEAD)"
+          echo "IP_REF=$GITHUB_SHA"
+      - name: Install bounded build prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build libboost-all-dev libmysqlclient-dev libssl-dev libreadline-dev zlib1g-dev libbz2-dev libncurses-dev libjemalloc-dev
+      - name: Configure real Core module build without PCH or gameplay scripts
+        run: |
+          cmake -S core -B build-nq -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DAPPS_BUILD=world-only -DTOOLS_BUILD=none -DSCRIPTS=none \
+            -DMODULES=none -DMODULE_MOD-INDIVIDUAL-PROGRESSION=static \
+            -DUSE_COREPCH=OFF -DUSE_SCRIPTPCH=OFF -DBUILD_TESTING=OFF \
+            -DWITHOUT_METRICS=ON
+      - name: Compile actual adapter and module loader objects only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          build=pathlib.Path("build-nq").resolve()
+          entries=json.loads((build/"compile_commands.json").read_text())
+          targets=[]
+          for name in ("IndividualProgressionNQuestieAdapter.cpp","IndividualProgression_loader.cpp"):
+              matches=[e for e in entries if pathlib.Path(e["file"]).name==name and "mod-individual-progression" in e["file"]]
+              assert len(matches)==1,(name,len(matches))
+              targets_found=[s.split(": ",1)[0] for s in subprocess.check_output(["ninja","-C",str(build),"-t","targets","all"],text=True).splitlines() if s.split(": ",1)[0].endswith("/"+name+".o")]
+              assert len(targets_found)==1,(name,targets_found)
+              targets.extend(targets_found)
+          subprocess.run(["ninja","-C",str(build),"-j2",*targets],check=True)
+          adapter,loader=[build/t for t in targets]
+          assert adapter.is_file() and loader.is_file()
+          a=subprocess.check_output(["nm","-C",str(adapter)],text=True)
+          l=subprocess.check_output(["nm","-C",str(loader)],text=True)
+          assert any(" T AddSC_individual_progression_nquestie_adapter()" in line for line in a.splitlines()),a
+          assert any(" U AddSC_individual_progression_nquestie_adapter()" in line for line in l.splitlines()),l
+          print("IP_NQUESTIE_CORE_OBJECTS_PASS adapter + loader actual Core headers; symbol matches; not final link or runtime")
+          PY

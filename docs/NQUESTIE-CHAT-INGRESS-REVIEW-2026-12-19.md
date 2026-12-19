@@ -1,0 +1,10 @@
+# NQIP1 pinned Core chat ingress and packet review
+
+Core reference: https://github.com/CosmicCuddle/azerothcore-wotlk/tree/a7e2b9a9c2f1d93f4947c79982b693d5aa9bde6b (repository reference, not installed proof).
+
+- ChatHandler.cpp preserves LANG_ADDON in the separate addon branch even in GM mode; requires CONFIG_ADDON_CHANNEL and passes through addon command parsing and OnPlayerBeforeSendChatMessage before target resolution. A self whisper bypasses minimum-level and trial-friend gates, and same-team identity satisfies faction restriction. GM-silence aura 1852 can still reject an ordinary character; do not bypass existing moderation rules.
+- Player::Whisper calls the private chat hook before relay. Existing whisper-handler bookkeeping (whisper whitelist, including below-level/GM-filter/trial cases) occurs before that hook. Adapter performs no gameplay or database writes, but cannot claim ingress has zero chat bookkeeping side effects. Other script hook ordering and interference are not established. Preserve existing policies; if native tests show conflict, evaluate an approved earlier consumable hook, not a silent Core patch.
+- Chat.cpp WorldObject BuildChatPacket overload derives gmMessage from RBAC_PERM_COMMAND_GM_CHAT and can select SMSG_GM_MESSAGECHAT. Explicit ObjectGuid overload with gmMessage=false uses SMSG_MESSAGECHAT, with same sender/receiver GUIDs, LANG_ADDON and neutral tag; avoids permission-dependent packet shape. This is source-backed, not native client event proof.
+- WorldSession.h exposes IsHeadless, PlayerLogout and SendPacket; IP getters return uint8, cap is int and enabled bool. No installed-version assertion. Still need real core-linked compile and native ordinary/GM/addon-disabled/moderated cases, other module hook composition, prompt change hints, client event checks. Keep adapter default off.
+
+No core modification, SQL, production compile, release or merge. Existing protocol tests and additional source wiring assertions are not native integration tests.

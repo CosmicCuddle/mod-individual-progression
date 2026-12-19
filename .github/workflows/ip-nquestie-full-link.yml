@@ -1,0 +1,66 @@
+name: N-Questie isolated full worldserver link
+on:
+  push:
+    branches: [feature/nquestie-silent-adapter-20261219]
+    paths:
+      - 'src/IndividualProgressionNQuestie*'
+      - 'src/IndividualProgression_loader.cpp'
+      - '.github/workflows/ip-nquestie-full-link.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  full-link:
+    if: github.ref == 'refs/heads/feature/nquestie-silent-adapter-20261219'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout exact public Core baseline
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/azerothcore-wotlk
+          ref: a7e2b9a9c2f1d93f4947c79982b693d5aa9bde6b
+          path: core
+          persist-credentials: false
+      - name: Checkout exact adapter candidate as module
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: core/modules/mod-individual-progression
+          persist-credentials: false
+      - name: Verify exact source references
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C core rev-parse HEAD)" = a7e2b9a9c2f1d93f4947c79982b693d5aa9bde6b
+          test "$(git -C core/modules/mod-individual-progression rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C core/modules/mod-individual-progression status --porcelain)" = ""
+          echo "CORE_REF=$(git -C core rev-parse HEAD)"
+          echo "IP_REF=$GITHUB_SHA"
+      - name: Install bounded build prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build libboost-all-dev libmysqlclient-dev libssl-dev libreadline-dev zlib1g-dev libbz2-dev libncurses-dev libjemalloc-dev
+      - name: Configure isolated Core and IP worldserver
+        run: |
+          cmake -S core -B build-nq -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DAPPS_BUILD=world-only -DTOOLS_BUILD=none -DSCRIPTS=static \
+            -DMODULES=none -DMODULE_MOD-INDIVIDUAL-PROGRESSION=static \
+            -DUSE_COREPCH=ON -DUSE_SCRIPTPCH=ON -DBUILD_TESTING=OFF \
+            -DWITHOUT_METRICS=ON
+      - name: Build and link complete worldserver target
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build build-nq --target worldserver --parallel 2
+          python3 - <<'PY'
+          import pathlib, subprocess
+          candidates=[p for p in pathlib.Path("build-nq").rglob("worldserver") if p.is_file() and p.stat().st_mode & 0o111]
+          assert len(candidates)==1, candidates
+          exe=candidates[0]
+          assert exe.stat().st_size>0
+          symbols=subprocess.check_output(["nm","-C",str(exe)],text=True)
+          assert any(" T AddSC_individual_progression_nquestie_adapter()" in s for s in symbols.splitlines())
+          print("IP_NQUESTIE_FULL_LINK_PASS",exe,"Core+IP only; no server start, install, database or deployment")
+          PY

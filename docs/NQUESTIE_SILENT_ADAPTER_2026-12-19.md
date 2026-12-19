@@ -1,0 +1,10 @@
+# N-Questie isolated silent adapter
+
+Owner-approved read-only experiment on a new branch from IP master 3246f8e078888eddea06bdb0c246b26cb436ca23; core source baseline a7e2b9a9c2f1d93f4947c79982b693d5aa9bde6b. No core patch, SQL, progression writer, paid expansion, historical PR186 or Companion PR9 change. No production build/deployment.
+
+## Wire v1
+Legacy LANG_ADDON WHISPER to self only. Prefix NQIP1. Tab-delimited body Q, 24 lowercase hex session token, canonical decimal request 1..2147483647. Direct server response R, token, request, server player name, raw, effective, configured limit, enabled (0/1). Realm binding is local to the current client session; server authenticates the interactive own-player target rather than trusting a client-supplied name or realm. No additional player/account information. All reserved-prefix private client messages are consumed, including attempted responses, even when disabled. Unrelated traffic passes through. Client must validate exact prefix, WHISPER, same sender, exact name, current realm/session/request and ranges. Local client environment is not cryptographically trustworthy; display only. The transport proof requires actual normal/GM-chat 3.3.5a tests. Check other module chat hooks and ingress ordering before deployment.
+
+Config default 0. Rate limit one accepted query per character per 2 seconds; bounded table 16384, logout cleanup and idle pruning. Normal client interval 180 seconds. Polling only in this increment; prompt change notification is a remaining requirement, not claimed implemented. Read existing getters; cap and enabled are independent; invalid range produces no reply. Rollback: disable option, or remove isolated module change and loader registration after review. No changes to existing gameplay config options.
+
+Tests: standalone protocol/limiter under C++17/20 and narrow source wiring checks. Actual core compatibility compile and native session/packet QA still required; standalone tests cannot prove those. Preserve all existing branches.
