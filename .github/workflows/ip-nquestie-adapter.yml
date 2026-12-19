@@ -1,0 +1,43 @@
+name: IP N-Questie isolated adapter protocol
+on:
+  push:
+    branches: [feature/nquestie-silent-adapter-20261219]
+    paths:
+      - 'src/IndividualProgressionNQuestie*'
+      - 'src/IndividualProgression_loader.cpp'
+      - 'tests/nquestie_protocol.cpp'
+      - 'conf/individualProgression.conf.dist'
+      - '.github/workflows/ip-nquestie-adapter.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  protocol:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Actual standalone protocol and limiter tests
+        run: |
+          for standard in c++17 c++20; do
+            g++ -std="$standard" -Wall -Wextra -Werror -pedantic -pthread tests/nquestie_protocol.cpp -o "/tmp/ip-nquestie-$standard"
+            "/tmp/ip-nquestie-$standard"
+          done
+      - name: Check narrow wiring (not a native core compile)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          a=Path("src/IndividualProgressionNQuestieAdapter.cpp").read_text()
+          l=Path("src/IndividualProgression_loader.cpp").read_text()
+          c=Path("conf/individualProgression.conf.dist").read_text()
+          assert l.count("void AddSC_individual_progression_nquestie_adapter();")==1
+          assert l.count("    AddSC_individual_progression_nquestie_adapter();")==1
+          assert c.count("IndividualProgression.NQuestieSync.Enable = 0")==1
+          for guard in ("receiver != player","session->GetPlayer() != player","session->IsHeadless()","session->PlayerLogout()","rate.Allow(","session->SendPacket(&packet)"):
+              assert guard in a, guard
+          for forbidden in ("RewardQuest(","UpdateProgressionState(","SetPaidExpansionFlag(","CharacterDatabase","WorldDatabase","SendSysMessage"):
+              assert forbidden not in a, forbidden
+          print("IP_NQUESTIE_WIRING_PASS source checks only")
+          PY

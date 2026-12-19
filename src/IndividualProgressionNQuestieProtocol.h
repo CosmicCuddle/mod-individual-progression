@@ -1,0 +1,123 @@
+#pragma once
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
+namespace IPNQuestie
+{
+constexpr std::string_view Prefix = "NQIP1";
+constexpr std::size_t TokenLength = 24;
+constexpr std::uint32_t MaxRequest = 2147483647u;
+
+inline bool Reserved(std::string_view wire)
+{
+    return wire == Prefix || (wire.size() > Prefix.size() &&
+        wire.substr(0, Prefix.size()) == Prefix && wire[Prefix.size()] == '\t');
+}
+
+inline bool ValidToken(std::string_view token)
+{
+    if (token.size() != TokenLength) return false;
+    for (char c : token)
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    return true;
+}
+
+inline std::optional<std::uint32_t> RequestNumber(std::string_view text)
+{
+    if (text.empty() || text.size() > 10 || text.front() == '0') return std::nullopt;
+    std::uint32_t n = 0;
+    for (char c : text)
+    {
+        if (c < '0' || c > '9') return std::nullopt;
+        auto digit = static_cast<std::uint32_t>(c - '0');
+        if (n > (MaxRequest - digit) / 10) return std::nullopt;
+        n = n * 10 + digit;
+    }
+    return n;
+}
+
+struct Request
+{
+    std::string_view token;
+    std::uint32_t number;
+};
+
+inline std::optional<Request> ParseRequest(std::string_view wire)
+{
+    constexpr std::string_view head = "NQIP1\tQ\t";
+    if (wire.size() > 64 || wire.substr(0, head.size()) != head) return std::nullopt;
+    wire.remove_prefix(head.size());
+    auto split = wire.find('\t');
+    if (split == std::string_view::npos) return std::nullopt;
+    auto token = wire.substr(0, split);
+    auto number = RequestNumber(wire.substr(split + 1));
+    if (!ValidToken(token) || !number) return std::nullopt;
+    return Request{token, *number};
+}
+
+inline bool ValidName(std::string_view name)
+{
+    if (name.empty() || name.size() > 48) return false;
+    for (unsigned char c : name)
+        if (c < 32 || c == 127) return false;
+    return true;
+}
+
+struct State
+{
+    int raw, effective, limit;
+    bool enabled;
+};
+
+inline std::optional<std::string> BuildReply(Request const& request, std::string_view name, State state)
+{
+    if (!ValidToken(request.token) || request.number == 0 || request.number > MaxRequest ||
+        !ValidName(name) || state.raw < 0 || state.raw > 18 || state.effective < 0 ||
+        state.effective > state.raw || state.limit < 0 || state.limit > 18)
+        return std::nullopt;
+    return std::string(Prefix) + "\tR\t" + std::string(request.token) + "\t" +
+        std::to_string(request.number) + "\t" + std::string(name) + "\t" +
+        std::to_string(state.raw) + "\t" + std::to_string(state.effective) + "\t" +
+        std::to_string(state.limit) + "\t" + (state.enabled ? "1" : "0");
+}
+
+// Bounded per-character rate limit. No per-query allocation for invalid messages.
+// Time supplied from a steady clock; release on logout, prune idle keys if full.
+class RateGate
+{
+    std::mutex mutex;
+    std::unordered_map<std::uint64_t, std::uint64_t> last;
+    static constexpr std::size_t MaxEntries = 16384;
+public:
+    bool Allow(std::uint64_t key, std::uint64_t now)
+    {
+        if (!key) return false;
+        std::lock_guard<std::mutex> lock(mutex);
+        auto it = last.find(key);
+        if (it != last.end())
+        {
+            if (now < it->second || now - it->second < 2) return false;
+            it->second = now;
+            return true;
+        }
+        if (last.size() >= MaxEntries)
+        {
+            for (auto p = last.begin(); p != last.end();)
+                if (now >= p->second && now - p->second >= 120) p = last.erase(p);
+                else ++p;
+            if (last.size() >= MaxEntries) return false;
+        }
+        last.emplace(key, now);
+        return true;
+    }
+    void Forget(std::uint64_t key)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        last.erase(key);
+    }
+};
+}
