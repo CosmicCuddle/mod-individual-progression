@@ -50,6 +50,22 @@ int main()
     invalid=revoked; invalid.character.markers=0;
     assert(!ProjectEvidenceSources(invalid,10,42,1)); // unrevoked legacy lacks current evidence
     assert(!ProjectEvidenceSources(std::nullopt,10,42,1));
+    // Distinct milestones cannot reuse one event-specific origin key,
+    // even when bypassing the SQL decoder through the typed policy API.
+    auto repeated=original;
+    repeated.natural->events.push_back({10,42,7,0,351019,2});
+    repeated.origins.push_back({2,1,"encounter-a",124});
+    assert(!ValidateEvidenceRead(repeated,10,42,1));
+    assert(!ProjectEvidenceSources(repeated,10,42,1));
+    repeated.natural->revoked=true;
+    assert(!ValidateEvidenceRead(repeated,10,42,1));
+    assert(!ProjectEvidenceSources(repeated,10,42,1));
+    repeated.origins[1].key="encounter-b";
+    auto retained=ProjectEvidenceSources(repeated,10,42,1);
+    assert(retained && retained->natural->earnedCeiling==0 && retained->legacy->earnedCeiling==7);
+    repeated.natural->revoked=false;
+    retained=ProjectEvidenceSources(repeated,10,42,1);
+    assert(retained && retained->natural->earnedFinalMask==3);
     CurrentCharacter q{10,42,0,0,true};
     NaturalSnapshot removedQuest{10,42,2,true,{{10,42,4,1,8743,1}}};
     auto zero=EvaluateNatural(q,removedQuest);

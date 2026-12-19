@@ -208,6 +208,12 @@ namespace IndividualProgressionEarnedAuthority
                 if (o.ordinal!=n.events[i].ordinal || !approvedOriginVersion ||
                     o.version!=approvedOriginVersion || o.key.empty() || o.key.size()>128 || !o.observedAt)
                     return std::nullopt;
+                // The standalone projection must enforce the same origin
+                // uniqueness as the SQL decoder and exact debit assertion,
+                // including retained revoked history.
+                for (std::size_t j=0;j<i;++j)
+                    if (read->origins[j].version==o.version && read->origins[j].key==o.key)
+                        return std::nullopt;
             }
         }
         else if (!read->origins.empty()) return std::nullopt;
