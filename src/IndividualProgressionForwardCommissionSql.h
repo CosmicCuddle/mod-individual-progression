@@ -116,7 +116,10 @@ namespace IndividualProgressionForwardCommission
         auto common=T::ScopeExists(r)+" AND "+T::ScopeExists(a)+" AND "+ExactBaseline(x.baseline);
         auto pre=common+" AND "+T::ScopeExists(c)+" AND "+ready;
         auto advance="UPDATE ip_alt_trust_scope SET natural_revision="+Number(after.naturalRevision)+
-            " WHERE "+T::ExactScope(c)+" AND "+common+" AND "+ready;
+            " WHERE "+T::ExactScope(c)+" AND "+ExactBaseline(x.baseline)+" AND "+ready;
+        // MySQL forbids subqueries on the UPDATE target table (1093).
+        // Realm/account scope checks remain in the outer precondition and
+        // mandatory checked INSERT below; a stale gate forces rollback.
         auto guarded=common+" AND "+T::ScopeExists(after)+" AND "+ready;
         // Invalid policy version forces a rollback if the preceding CAS
         // or any exact baseline check failed in the same transaction.
