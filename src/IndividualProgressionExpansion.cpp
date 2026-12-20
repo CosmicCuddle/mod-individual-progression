@@ -766,12 +766,33 @@ IndividualProgression::ReadControlledExpansionOffer(Player* player,uint8 eraValu
     namespace T=IndividualProgressionAltTariff;
     if (!IsKnownEra(eraValue)) return std::nullopt;
     uint32 const copper=static_cast<Era>(eraValue)==Era::Tbc?T::TbcCopper:T::WrathCopper;
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+    if (!player || !player->GetSession()) return std::nullopt;
+    namespace O=IndividualProgressionForwardOffer;
+    auto display=O::Display::Capture([](std::string const& sql){return CharacterDatabase.Query(sql);},
+        player->GetGUID().GetCounter(),player->GetSession()->GetAccountId(),1,1,true);
+    auto const shownLimit=progressionLimit;
+    auto const shownDefault=disableDefaultProgression;
+    auto const shownCap=sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false);
+    if (!display) return std::nullopt;
+#endif
     if (CanPurchaseExpansion(player,eraValue,copper)!=PurchaseResult::Success)
         return std::nullopt;
     auto before=ReadControlledPurchaseSnapshot(player,false);
     if (!before || CanPurchaseExpansion(player,eraValue,copper)!=PurchaseResult::Success)
         return std::nullopt;
-    return ControlledExpansionOffer{eraValue,copper,std::move(*before)};
+    ControlledExpansionOffer result{eraValue,copper,std::move(*before)};
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+    if (progressionLimit!=shownLimit || disableDefaultProgression!=shownDefault ||
+        sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false)!=shownCap ||
+        !display->Current([](std::string const& sql){return CharacterDatabase.Query(sql);},
+            result.before.guid,result.before.account,true)) return std::nullopt;
+    result.displayedEvidence=std::move(display);
+    result.displayedLimit=shownLimit;
+    result.displayedDefaultDisabled=shownDefault;
+    result.displayedPersonalCap=shownCap;
+#endif
+    return result;
 }
 
 std::optional<IndividualProgression::ControlledVanillaOffer>
@@ -847,6 +868,20 @@ IndividualProgression::ReadControlledReferenceOffer(Player* player,
     namespace T=IndividualProgressionAltTariff;
     bool const travel=service==P::Service::Travel;
     if (!travel && service!=P::Service::NextTier && service!=P::Service::Complete) return std::nullopt;
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+    if (!player || !player->GetSession()) return std::nullopt;
+    namespace O=IndividualProgressionForwardOffer;
+    auto const shownLimit=progressionLimit;
+    auto const shownDefault=disableDefaultProgression;
+    auto const shownCap=sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false);
+    std::shared_ptr<O::Display const> display;
+    if (!queued)
+    {
+        display=O::Display::Capture([](std::string const& sql){return CharacterDatabase.Query(sql);},
+            player->GetGUID().GetCounter(),player->GetSession()->GetAccountId(),1,1,false);
+        if (!display) return std::nullopt;
+    }
+#endif
     auto before=ReadControlledPurchaseSnapshot(player,queued);
     if (!before) return std::nullopt;
     auto preference=CharacterDatabase.Query(
@@ -892,8 +927,22 @@ IndividualProgression::ReadControlledReferenceOffer(Player* player,
             return std::nullopt;
     auto current=CaptureExpansionPurchasePreimage(player);
     if (!current || !P::MatchesExpansionPreimage(*before,*current)) return std::nullopt;
-    return ControlledReferenceOffer{service,*tariff,ceiling,reference->guid,revision,
+    ControlledReferenceOffer result{service,*tariff,ceiling,reference->guid,revision,
         reference->authorizationRevision,std::move(*before)};
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+    if (!queued)
+    {
+        if (progressionLimit!=shownLimit || disableDefaultProgression!=shownDefault ||
+            sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false)!=shownCap ||
+            !display->Current([](std::string const& sql){return CharacterDatabase.Query(sql);},
+                result.before.guid,result.before.account,false)) return std::nullopt;
+        result.displayedEvidence=std::move(display);
+        result.displayedLimit=shownLimit;
+        result.displayedDefaultDisabled=shownDefault;
+        result.displayedPersonalCap=shownCap;
+    }
+#endif
+    return result;
 #else
     (void)player; (void)service; (void)queued;
     return std::nullopt;
@@ -1001,7 +1050,7 @@ bool IndividualProgression::QueueConfirmedProtectedPurchase(Player* player,Contr
         !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
         return false;
     auto plan=PrepareConfirmedRelogPurchase(player,shown);
-    return plan && QueueControlledPurchasePlan(player,*plan,std::nullopt);
+    return plan && QueueControlledPurchasePlan(player,*plan,std::nullopt,shown);
 #else
     (void)player; (void)shown;
     return false;
@@ -1078,12 +1127,14 @@ bool IndividualProgression::QueueControlledExpansionPurchase(Player* player,
 
 bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
     IndividualProgressionAltPurchase::PreparedExpansion const& plan,
-    std::optional<ControlledReferenceOffer> referenceOffer)
+    std::optional<ControlledReferenceOffer> referenceOffer,
+    std::optional<ControlledExpansionOffer> expansionOffer)
 {
 #if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2 && defined(COSMIC_CONTROLLED_RELOG_QUOTE_IDENTITY_VERSION)
     namespace X=IndividualProgressionExclusiveExpansion;
     namespace P=IndividualProgressionAltPurchase;
     using Delivery=WorldSession::ControlledRelogDelivery;
+    (void)expansionOffer;
     if (!player || !player->GetSession() || !player->GetSession()->IsAltProgressionOwnerCallback(player) ||
         !X::Valid(plan) ||
         (X::Vanilla(plan.quote.service) || plan.quote.service==P::Service::Travel)!=referenceOffer.has_value() ||
@@ -1115,12 +1166,17 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
     namespace O=IndividualProgressionForwardOffer;
     if (!WorldSession::ProtectedWriteOwnershipEnabled()) return false;
     bool const single=!referenceOffer.has_value();
-    auto evidence=O::CaptureBound([](std::string const& sql){return CharacterDatabase.Query(sql);},
-        q.operationId,q.buyerGuid,q.account,1,1,single);
+    if (single!=expansionOffer.has_value()) return false;
+    auto const& display=single?expansionOffer->displayedEvidence:referenceOffer->displayedEvidence;
+    auto const confirmedLimit=single?expansionOffer->displayedLimit:referenceOffer->displayedLimit;
+    auto const confirmedDefaultDisabled=single?expansionOffer->displayedDefaultDisabled:referenceOffer->displayedDefaultDisabled;
+    auto const confirmedPersonalCap=single?expansionOffer->displayedPersonalCap:referenceOffer->displayedPersonalCap;
+    if (!display || progressionLimit!=confirmedLimit || disableDefaultProgression!=confirmedDefaultDisabled ||
+        sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false)!=confirmedPersonalCap)
+        return false;
+    auto evidence=display->Bind([](std::string const& sql){return CharacterDatabase.Query(sql);},
+        q.operationId,q.buyerGuid,q.account,single);
     if (!evidence) return false;
-    auto const confirmedLimit=progressionLimit;
-    auto const confirmedDefaultDisabled=disableDefaultProgression;
-    auto const confirmedPersonalCap=sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false);
 #endif
     // Only immutable values survive logout; no Player or session pointer
     // is captured. This is not a caller that establishes writer coverage.
@@ -1225,7 +1281,7 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
             return Delivery::Uncertain;
         });
 #else
-    (void)player; (void)plan; (void)referenceOffer;
+    (void)player; (void)plan; (void)referenceOffer; (void)expansionOffer;
     return false;
 #endif
 }

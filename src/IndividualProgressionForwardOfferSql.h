@@ -3,6 +3,7 @@
 // proof of live character/world/config state. No replacement capture after logout.
 #pragma once
 #include "IndividualProgressionForwardAssertionSql.h"
+#include <memory>
 
 namespace IndividualProgressionForwardOffer
 {
@@ -117,6 +118,51 @@ namespace IndividualProgressionForwardOffer
             row->Fetch() && !row->Fetch()[0].IsNull() &&
             row->Fetch()[0].template Get<U32>()==1;
     }
+
+    // One immutable server-side display snapshot, not a payment operation.
+    // An operation identity exists only after the original gossip token is consumed.
+    class Display final
+    {
+        U32 _buyer,_account,_policy,_baseline;
+        bool _single;
+        S::Snapshot _snapshot;
+        Inputs _inputs;
+        Display(U32 buyer,U32 account,U32 policy,U32 baseline,bool single,S::Snapshot snapshot,Inputs inputs)
+            : _buyer(buyer),_account(account),_policy(policy),_baseline(baseline),_single(single),
+              _snapshot(std::move(snapshot)),_inputs(std::move(inputs)) {}
+    public:
+        template<class Query> static std::shared_ptr<Display const> Capture(Query&& query,
+            U32 buyer,U32 account,U32 policy,U32 baseline,bool single)
+        {
+            auto snapshot=S::Read(query,buyer,account,policy,baseline);
+            if (!snapshot) return {};
+            auto inputs=Inputs::Capture(query,buyer,account);
+            if (!inputs) return {};
+            auto result=std::shared_ptr<Display const>(new Display(buyer,account,policy,baseline,single,
+                std::move(*snapshot),std::move(*inputs)));
+            return result->Current(query,buyer,account,single)?result:nullptr;
+        }
+
+        template<class Query> bool Current(Query&& query,U32 buyer,U32 account,bool single) const
+        {
+            if (buyer!=_buyer || account!=_account || single!=_single) return false;
+            auto forward=IndividualProgressionForwardAssertion::Build(buyer,account,_policy,_baseline,_snapshot);
+            auto offer=_inputs.Exact(buyer,account);
+            if (!forward || !offer) return false;
+            auto row=query("SELECT IF((("+*forward+") AND ("+*offer+")),1,0)");
+            return row && row->GetRowCount()==1 && row->GetFieldCount()==1 && row->Fetch() &&
+                !row->Fetch()[0].IsNull() && row->Fetch()[0].template Get<U32>()==1;
+        }
+
+        template<class Query> std::optional<E::BoundAssertion> Bind(Query&& query,
+            std::uint64_t operation,U32 buyer,U32 account,bool single) const
+        {
+            if (!operation || buyer!=_buyer || account!=_account || single!=_single) return std::nullopt;
+            auto bound=E::BindForwardOffer(operation,buyer,account,_policy,_baseline,_snapshot,_inputs,single);
+            if (!bound || !Matches(query,*bound,operation,buyer,account,single)) return std::nullopt;
+            return bound;
+        }
+    };
 
     template<class Query> std::optional<E::BoundAssertion> CaptureBound(Query&& query,
         std::uint64_t operation,U32 buyer,U32 account,U32 policy,U32 baseline,bool single)

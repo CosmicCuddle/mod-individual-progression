@@ -35,6 +35,9 @@ namespace Acore::CharacterWriteOrdering
 // API at compile time and keep building against an IP without it.
 #define COSMIC_IP_PAID_EXPANSION_API_VERSION 1
 #include <atomic>
+#include <memory>
+
+namespace IndividualProgressionForwardOffer { class Display; }
 #include <mutex>
 #include <regex>
 #include <shared_mutex>
@@ -619,6 +622,10 @@ public:
         uint8 era;
         uint32 copper;
         IndividualProgressionAltPurchase::Snapshot before;
+        // Opaque server-side candidate evidence; consistent layout in all TUs.
+        std::shared_ptr<IndividualProgressionForwardOffer::Display const> displayedEvidence{};
+        uint32 displayedLimit=0;
+        bool displayedDefaultDisabled=false,displayedPersonalCap=false;
     };
     std::optional<ControlledExpansionOffer> ReadControlledExpansionOffer(Player* player,uint8 era);
 #define COSMIC_IP_CONTROLLED_REFERENCE_OFFER_API_VERSION 1
@@ -630,6 +637,10 @@ public:
         uint32 referenceGuid;
         uint64 preferenceRevision,authorizationRevision;
         IndividualProgressionAltPurchase::Snapshot before;
+        // Opaque server-side candidate evidence; consistent layout in all TUs.
+        std::shared_ptr<IndividualProgressionForwardOffer::Display const> displayedEvidence{};
+        uint32 displayedLimit=0;
+        bool displayedDefaultDisabled=false,displayedPersonalCap=false;
     };
     using ControlledVanillaOffer=ControlledReferenceOffer;
     using ControlledTravelOffer=ControlledReferenceOffer;
@@ -773,7 +784,8 @@ private:
     bool QueueControlledReferencePurchase(Player* player,ControlledReferenceOffer const& shown,
         IndividualProgressionAltPurchase::Quote const& quote,uint32 purchaseEpoch,bool exclusiveWritersVerified);
     bool QueueControlledPurchasePlan(Player* player,IndividualProgressionAltPurchase::PreparedExpansion const& plan,
-        std::optional<ControlledReferenceOffer> referenceOffer);
+        std::optional<ControlledReferenceOffer> referenceOffer,
+        std::optional<ControlledExpansionOffer> expansionOffer=std::nullopt);
     std::unordered_map<uint32, uint8> _paidExpansionFlags;
     // Missing or invalid RAW settings are unknown, never free purchases.
     std::unordered_map<uint32, IndividualProgressionReceiptPolicy::Ledger> _paidExpansionLedgers;
