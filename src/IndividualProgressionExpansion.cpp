@@ -37,6 +37,14 @@
 #if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_PROTECTED_SUCCESSOR_LOGIN_API_VERSION)
 #include "IndividualProgressionProtectedPurchaseSql.h"
 #endif
+// This macro is deliberately set only by the isolated non-installed
+// syntax check. No normal build or runtime configuration enables it.
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+#if !defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) || !defined(COSMIC_PROTECTED_SUCCESSOR_LOGIN_API_VERSION) || !defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) || COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION < 2 || !defined(COSMIC_CONTROLLED_RELOG_QUOTE_IDENTITY_VERSION)
+#error "Forward confirmation candidate requires the matched protected relog API"
+#endif
+#include "IndividualProgressionForwardOfferSql.h"
+#endif
 #include "ScriptedGossip.h"
 
 #include <limits>
@@ -1100,15 +1108,41 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
             static_cast<uint8>(progressionLimit>0?std::min<uint32>(progressionLimit,18):0));
         if (!guard) return false;
     }
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+    // Bind the consumed confirmation while the original owner is attached.
+    // This is an isolated candidate using version-1 trust/baseline schema.
+    // Legacy authority is still mandatory; structural evidence grants none.
+    namespace O=IndividualProgressionForwardOffer;
+    if (!WorldSession::ProtectedWriteOwnershipEnabled()) return false;
+    bool const single=!referenceOffer.has_value();
+    auto evidence=O::CaptureBound([](std::string const& sql){return CharacterDatabase.Query(sql);},
+        q.operationId,q.buyerGuid,q.account,1,1,single);
+    if (!evidence) return false;
+    auto const confirmedLimit=progressionLimit;
+    auto const confirmedDefaultDisabled=disableDefaultProgression;
+    auto const confirmedPersonalCap=sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false);
+#endif
     // Only immutable values survive logout; no Player or session pointer
     // is captured. This is not a caller that establishes writer coverage.
     return player->GetSession()->QueueControlledRelogSave(plan.quote.operationId,
-        [this,plan,referenceOffer,guard](Player* current,uint64 operation)
+        [this,plan,referenceOffer,guard
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+            ,evidence,single,confirmedLimit,confirmedDefaultDisabled,confirmedPersonalCap
+#endif
+        ](Player* current,uint64 operation)
         {
             if (!current || operation!=plan.quote.operationId ||
                 !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
                 !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
                 return false;
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+            if (!WorldSession::ProtectedWriteOwnershipEnabled() || !evidence ||
+                progressionLimit!=confirmedLimit || disableDefaultProgression!=confirmedDefaultDisabled ||
+                sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false)!=confirmedPersonalCap ||
+                !O::Matches([](std::string const& sql){return CharacterDatabase.Query(sql);},*evidence,
+                    plan.quote.operationId,plan.quote.buyerGuid,plan.quote.account,single))
+                return false;
+#endif
             if (referenceOffer)
             {
                 auto fresh=ReadControlledReferenceOffer(current,referenceOffer->service,true);
@@ -1124,7 +1158,11 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
             return live && P::MatchesExpansionPreimage(plan.before,*live) &&
                 CanPurchaseExpansion(current,era,plan.quote.copper)==PurchaseResult::Success;
         },
-        [this,plan,referenceOffer,guard](WorldSession& session,uint64 operation,uint32 guid,uint32 account)
+        [this,plan,referenceOffer,guard
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+            ,evidence,single,confirmedLimit,confirmedDefaultDisabled,confirmedPersonalCap
+#endif
+        ](WorldSession& session,uint64 operation,uint32 guid,uint32 account)
         {
             if (operation!=plan.quote.operationId || guid!=plan.quote.buyerGuid ||
                 account!=plan.quote.account || !session.HasVerifiedControlledRelogSave(operation,guid,account) ||
@@ -1133,6 +1171,12 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
                 !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalControlledRelogPayments",false) ||
                 !IsPaidExpansionActive() || !PaidExpansionStoreSaving())
                 return Delivery::Refused;
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+            if (!WorldSession::ProtectedWriteOwnershipEnabled() || !evidence ||
+                progressionLimit!=confirmedLimit || disableDefaultProgression!=confirmedDefaultDisabled ||
+                sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false)!=confirmedPersonalCap)
+                return Delivery::Refused;
+#endif
             if (referenceOffer)
             {
                 if (!guard || !enabled || (X::Vanilla(plan.quote.service) && progressionLimit>0 &&
@@ -1161,7 +1205,12 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
             // The matched Core now binds the exact Player epoch through
             // final save and detachment. Never fall back to the legacy
             // exclusive SQL dispatcher if the protected path refuses.
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+            // Never recapture after detach or retry without the original guard.
+            auto outcome=IndividualProgressionProtectedPurchase::Deliver(plan,guard?&*guard:nullptr,&*evidence);
+#else
             auto outcome=IndividualProgressionProtectedPurchase::Deliver(plan,guard?&*guard:nullptr);
+#endif
 #else
             auto outcome=X::DeliverReservedOffline(plan,true,guard?&*guard:nullptr);
 #endif

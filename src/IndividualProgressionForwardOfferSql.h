@@ -102,3 +102,32 @@ namespace IndividualProgressionEarnedAuthority::EvidencePredicate
         return BoundAssertion(operation,buyer,account,single,"("+*forward+") AND ("+*offer+")");
     }
 }
+
+namespace IndividualProgressionForwardOffer
+{
+    namespace E=IndividualProgressionEarnedAuthority::EvidencePredicate;
+    namespace S=IndividualProgressionEarnedAuthority::Forward::Sql;
+    // Verify the exact combined preimage in a single readback statement.
+    // The final reservation and debit also repeat this same immutable guard.
+    template<class Query> bool Matches(Query&& query,E::BoundAssertion const& evidence,
+        std::uint64_t operation,U32 buyer,U32 account,bool single)
+    {
+        auto row=query("SELECT IF((1"+evidence.For(operation,buyer,account,single)+"),1,0)");
+        return row && row->GetRowCount()==1 && row->GetFieldCount()==1 &&
+            row->Fetch() && !row->Fetch()[0].IsNull() &&
+            row->Fetch()[0].template Get<U32>()==1;
+    }
+
+    template<class Query> std::optional<E::BoundAssertion> CaptureBound(Query&& query,
+        std::uint64_t operation,U32 buyer,U32 account,U32 policy,U32 baseline,bool single)
+    {
+        if (!operation || !buyer || !account || !policy || !baseline) return std::nullopt;
+        auto snapshot=S::Read(query,buyer,account,policy,baseline);
+        if (!snapshot) return std::nullopt;
+        auto inputs=Inputs::Capture(query,buyer,account);
+        if (!inputs) return std::nullopt;
+        auto bound=E::BindForwardOffer(operation,buyer,account,policy,baseline,*snapshot,*inputs,single);
+        if (!bound || !Matches(query,*bound,operation,buyer,account,single)) return std::nullopt;
+        return bound;
+    }
+}
