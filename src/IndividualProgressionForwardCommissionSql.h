@@ -113,10 +113,11 @@ namespace IndividualProgressionForwardCommission
             " AND (state IN (0,1) OR account_id<>"+Number(c.account)+
             " OR BINARY commission_audit="+Binary(x.audit)+"))"+
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_trusted_attempt WHERE "+who+" AND state IN (0,1))";
-        auto common=T::ScopeExists(r)+" AND "+T::ScopeExists(a)+" AND "+ExactBaseline(x.baseline);
+        auto intents=T::NoPendingTrustIntents(c.id,c.account);
+        auto common=T::ScopeExists(r)+" AND "+T::ScopeExists(a)+" AND "+ExactBaseline(x.baseline)+" AND "+intents;
         auto pre=common+" AND "+T::ScopeExists(c)+" AND "+ready;
         auto advance="UPDATE ip_alt_trust_scope SET natural_revision="+Number(after.naturalRevision)+
-            " WHERE "+T::ExactScope(c)+" AND "+ExactBaseline(x.baseline)+" AND "+ready;
+            " WHERE "+T::ExactScope(c)+" AND "+ExactBaseline(x.baseline)+" AND "+ready+" AND "+intents;
         // MySQL forbids subqueries on the UPDATE target table (1093).
         // Realm/account scope checks remain in the outer precondition and
         // mandatory checked INSERT below; a stale gate forces rollback.
