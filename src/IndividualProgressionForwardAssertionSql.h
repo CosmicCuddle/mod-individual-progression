@@ -12,8 +12,8 @@ namespace IndividualProgressionForwardAssertion
     // Refuse oversize snapshots; never truncate or substitute a digest.
     constexpr std::size_t MaxExpectedJson=1024*1024;
 
-    inline std::optional<std::string> Build(F::U32 buyer,F::U32 account,F::U32 policy,
-        F::U32 baseline,S::Snapshot const& snapshot)
+    inline std::optional<std::string> Build(IndividualProgressionEarnedAuthority::U32 buyer,IndividualProgressionEarnedAuthority::U32 account,IndividualProgressionEarnedAuthority::U32 policy,
+        IndividualProgressionEarnedAuthority::U32 baseline,S::Snapshot const& snapshot)
     {
         // Verify the original exact transport again; never recapture live data.
         if (!S::Decode(buyer,account,policy,baseline,snapshot.rows))
