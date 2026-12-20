@@ -85,9 +85,9 @@ namespace
             case T::StartupRecoveryState::SuspendedDrained:
                 disposition="suspended drained realm requires explicit activation approval"; break;
         }
-        LOG_WARN("module","Alt Progression forward startup: {}; domain {}, revision {}, started occurrences {}, pending attempts {}, credited attempts {}, pending settlement intents {}, retained purchases {}, online characters {}; forward runtime remains disabled, no rows changed",
+        LOG_WARN("module","Alt Progression forward startup: {}; domain {}, revision {}, started occurrences {}, pending attempts {}, credited attempts {}, pending settlement intents {}, pending allocation intents {}, retained purchases {}, online characters {}; forward runtime remains disabled, no rows changed",
             disposition,view.domain,view.realmRevision,view.startedOccurrences,view.startedAttempts,
-            view.creditedAttempts,view.pendingSettlementIntents,view.activePurchases,view.onlineCharacters);
+            view.creditedAttempts,view.pendingSettlementIntents,view.pendingAllocationIntents,view.activePurchases,view.onlineCharacters);
     }
 #endif
 

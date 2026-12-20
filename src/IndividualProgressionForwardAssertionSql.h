@@ -72,6 +72,12 @@ namespace IndividualProgressionForwardAssertion
             " LEFT JOIN characters c ON c.guid=i.character_guid"
             " WHERE i.state=0 AND (i.account_id="+std::to_string(account)+
             " OR c.account="+std::to_string(account)+"))"
+            // Unresolved pre-allocation intent also blocks both the original
+            // account and any current account owning the affected GUID.
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_allocation_intent i"
+            " LEFT JOIN characters c ON c.guid=i.character_guid"
+            " WHERE i.state=0 AND (i.account_id="+std::to_string(account)+
+            " OR c.account="+std::to_string(account)+"))"
             " AND (SELECT COUNT(*) FROM actual)="+std::to_string(snapshot.rows.size())+
             " AND (SELECT COUNT(*) FROM expected)="+std::to_string(snapshot.rows.size())+
             " AND NOT EXISTS (SELECT 1 FROM expected e WHERE NOT EXISTS (SELECT 1 FROM actual a WHERE CAST("+
