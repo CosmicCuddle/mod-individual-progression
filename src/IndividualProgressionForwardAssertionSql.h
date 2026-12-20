@@ -2,6 +2,7 @@
 // Read-only; this is not entitlement projection or a purchase caller.
 #pragma once
 #include "IndividualProgressionForwardReadSql.h"
+#include "IndividualProgressionEarnedDebitAssertion.h"
 #include <set>
 
 namespace IndividualProgressionForwardAssertion
@@ -64,5 +65,18 @@ namespace IndividualProgressionForwardAssertion
             " AND (SELECT COUNT(*) FROM expected)="+std::to_string(snapshot.rows.size())+
             " AND NOT EXISTS (SELECT 1 FROM expected e WHERE NOT EXISTS (SELECT 1 FROM actual a WHERE CAST("+
             array+" AS BINARY)=CAST(e.cells AS BINARY))) )=1";
+    }
+}
+
+namespace IndividualProgressionEarnedAuthority::EvidencePredicate
+{
+    inline std::optional<BoundAssertion> BindForward(std::uint64_t operation,std::uint32_t buyer,
+        std::uint32_t account,std::uint32_t policy,std::uint32_t baseline,
+        Forward::Sql::Snapshot const& snapshot,bool single)
+    {
+        if (!operation || !buyer || !account || !policy || !baseline) return std::nullopt;
+        auto predicate=IndividualProgressionForwardAssertion::Build(buyer,account,policy,baseline,snapshot);
+        if (!predicate) return std::nullopt;
+        return BoundAssertion(operation,buyer,account,single,std::move(*predicate));
     }
 }

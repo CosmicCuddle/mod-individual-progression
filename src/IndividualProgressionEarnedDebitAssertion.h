@@ -11,12 +11,18 @@
 namespace IndividualProgressionEarnedAuthority
 {
     struct EvidenceRead;
+    namespace Forward::Sql { struct Snapshot; }
     namespace EvidencePredicate
     {
         class BoundAssertion;
         std::optional<BoundAssertion> Bind(std::uint64_t operation,std::uint32_t buyer,
             std::uint32_t account,std::uint32_t approvedVersion,
             std::vector<EvidenceRead> const& snapshot,bool single);
+        // Complete account forward evidence, even for an expansion purchase.
+        // This binds an exact preimage only; it is not entitlement authority.
+        std::optional<BoundAssertion> BindForward(std::uint64_t operation,std::uint32_t buyer,
+            std::uint32_t account,std::uint32_t policy,std::uint32_t baseline,
+            Forward::Sql::Snapshot const& snapshot,bool single);
         class BoundAssertion final
         {
             std::uint64_t _operation;
@@ -29,6 +35,8 @@ namespace IndividualProgressionEarnedAuthority
                   _single(single),_predicate(std::move(predicate)) {}
             friend std::optional<BoundAssertion> Bind(std::uint64_t,std::uint32_t,std::uint32_t,
                 std::uint32_t,std::vector<EvidenceRead> const&,bool);
+            friend std::optional<BoundAssertion> BindForward(std::uint64_t,std::uint32_t,std::uint32_t,
+                std::uint32_t,std::uint32_t,Forward::Sql::Snapshot const&,bool);
         public:
             [[nodiscard]] std::string For(std::uint64_t operation,std::uint32_t buyer,
                 std::uint32_t account,bool single) const
