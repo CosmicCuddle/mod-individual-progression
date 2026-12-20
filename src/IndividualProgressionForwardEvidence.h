@@ -122,7 +122,7 @@ namespace IndividualProgressionEarnedAuthority::Forward
             a.epoch && a.generationRevision && a.realmRevision && a.accountRevision && a.characterRevision && a.revision &&
             a.startedAt>=g.commissionedAt && a.startedAt>=o.startedAt && b.Blob(a.freshStart,2048) &&
             b.OptionalBlob(a.creditProof,2048) && b.OptionalBlob(a.invalidateAudit,128) &&
-            bool(a.creditProof)==bool(a.creditedAt) && (!a.creditedAt || *a.creditedAt>=a.startedAt) &&
+            bool(a.creditProof)==bool(a.creditedAt) && (!a.creditedAt || (*a.creditedAt>=a.startedAt && o.state==1 && o.terminalAt && *a.creditedAt>=*o.terminalAt)) &&
             ((a.state==0 && !a.creditProof && !a.terminalAt && !a.invalidateAudit) ||
              (a.state==1 && a.creditProof && !a.terminalAt && !a.invalidateAudit && o.state==1) ||
              (a.state==2 && a.creditProof && a.terminalAt && *a.terminalAt>=*a.creditedAt && !a.invalidateAudit && o.state==1) ||
@@ -148,8 +148,12 @@ namespace IndividualProgressionEarnedAuthority::Forward
             !ScopeShape(read.account,1,account,account,budget) || !budget.Rows(read.occurrences.size())) return false;
         std::map<Id,Occurrence const*> occurrences;
         std::set<Id> referenced;
+        std::set<std::pair<U64,Bytes>> requests;
+        std::set<std::tuple<U64,U32,U8,U8,U32,U32,Bytes>> starts;
         for (auto const& o:read.occurrences)
-            if (o.policy!=approvedPolicy || !OccurrenceShape(o,budget) || !occurrences.emplace(o.id,&o).second) return false;
+            if (o.policy!=approvedPolicy || !OccurrenceShape(o,budget) || !occurrences.emplace(o.id,&o).second ||
+                !requests.emplace(o.id.first,o.requestKey).second ||
+                !starts.emplace(o.id.first,o.policy,o.stage,o.kind,o.eventId,o.route,o.canonicalStart).second) return false;
         U32 previous=0; bool found=false;
         std::set<U64> allAttempts,allGenerations;
         for (auto const& row:read.characters)
