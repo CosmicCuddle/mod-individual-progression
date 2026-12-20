@@ -65,6 +65,37 @@ int main()
     r=read; r.occurrences[0].canonicalStart=std::string(1025,'x'); assert(!valid(r));
     r=read; r.characters.erase(r.characters.begin()); assert(!valid(r));
     r=read; r.realm.state=0; assert(valid(r)); // retained suspension is not permission
+    // Cross-table invariants of the reviewed allocation and settlement
+    // writers, not proof of actual gameplay or permission to purchase.
+    r=read; ++r.characters[0].attempts[0].realmRevision; assert(!valid(r));
+    r=read; ++r.characters[0].attempts[0].generationRevision; assert(!valid(r));
+    r=read; ++r.characters[0].heads[0].events[0].origin.observedAt; assert(!valid(r));
+    r=read; r.characters[0].heads[0].events[0].origin.observedAt=0; assert(!valid(r));
+    r=read; r.characters[1].heads.clear();
+    auto& pending=r.characters[1].attempts[0];
+    pending.state=0; pending.revision=1; pending.creditProof.reset();
+    pending.creditedAt.reset(); pending.terminalAt.reset();
+    assert(valid(r)); // completed encounter, still unresolved recipient
+    auto closed=r; closed.characters[1].generations[0].state=2;
+    closed.characters[1].generations[0].closedAt=15;
+    closed.characters[1].generations[0].closeAudit="closed";
+    assert(!valid(closed)); // a closed generation cannot have unresolved attempts
+    closed.characters[1].attempts[0].state=3;
+    closed.characters[1].attempts[0].revision=2;
+    closed.characters[1].attempts[0].terminalAt=14;
+    closed.characters[1].attempts[0].invalidateAudit="resolved";
+    assert(valid(closed));
+    auto aborted=r;
+    aborted.characters.erase(aborted.characters.begin()+1);
+    aborted.characters[0]=r.characters[1];
+    // Keep an explicit buyer sentinel, without another attempt or head.
+    Character buyer; buyer.current={10,42,0,0,true}; buyer.scope=Gate(2,10,42);
+    aborted.characters.insert(aborted.characters.begin(),buyer);
+    auto& o=aborted.occurrences[0]; o.state=2; o.completionProof.reset(); o.invalidateAudit="reset";
+    assert(!valid(aborted)); // an invalidated occurrence cannot retain a started attempt
+    auto& a=aborted.characters[1].attempts[0];
+    a.state=3; a.revision=2; a.terminalAt=12; a.invalidateAudit="reset";
+    assert(valid(aborted)); // complete ordinary abort, no authority created
     assert(!Validate(read,10,42,2,1));
     std::cout << "forward generation and linked occurrence read model: PASS\n";
 }

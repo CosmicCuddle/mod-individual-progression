@@ -119,7 +119,15 @@ namespace IndividualProgressionEarnedAuthority::Forward
     {
         return a.id && a.guid==g.guid && a.account==g.account && a.generation==g.id && a.policy==g.policy &&
             a.policy==o.policy && a.occurrence==o.id && a.stage==o.stage && a.kind==o.kind && a.eventId==o.eventId &&
-            a.epoch && a.generationRevision && a.realmRevision && a.accountRevision && a.characterRevision && a.revision &&
+            // The reviewed allocation writer copies the exact original
+            // occurrence realm revision and active generation revision.
+            a.epoch && a.generationRevision && a.generationRevision<=g.revision &&
+            a.realmRevision==o.realmRevision && a.accountRevision && a.characterRevision && a.revision &&
+            // Both reviewed closure paths drain unresolved attempts first.
+            // A completed occurrence may legitimately still have a pending
+            // recipient, unlike an invalidated occurrence.
+            (g.state!=2 || a.state==2 || a.state==3) &&
+            (o.state!=2 || a.state==3) &&
             a.startedAt>=g.commissionedAt && a.startedAt>=o.startedAt && b.Blob(a.freshStart,2048) &&
             b.OptionalBlob(a.creditProof,2048) && b.OptionalBlob(a.invalidateAudit,128) &&
             bool(a.creditProof)==bool(a.creditedAt) && (!a.creditedAt || (*a.creditedAt>=a.startedAt && o.state==1 && o.terminalAt && *a.creditedAt>=*o.terminalAt)) &&
@@ -194,7 +202,10 @@ namespace IndividualProgressionEarnedAuthority::Forward
                     auto a=attempts.find(e.attempt); auto const& v=e.credit;
                     if (a==attempts.end() || a->second->state!=2 || e.generation!=h.generation || a->second->generation!=h.generation ||
                         e.occurrence!=a->second->occurrence || v.stage!=a->second->stage || v.kind!=a->second->kind || v.id!=a->second->eventId ||
-                        !settled.insert(e.attempt).second || e.origin.version!=1 || e.origin.ordinal!=v.ordinal || !e.origin.observedAt ||
+                        !settled.insert(e.attempt).second || e.origin.version!=1 || e.origin.ordinal!=v.ordinal ||
+                        // The reviewed settlement writer stores credited_at
+                        // as observed_at, not an independent time estimate.
+                        !a->second->creditedAt || e.origin.observedAt!=*a->second->creditedAt ||
                         !budget.Blob(e.origin.key,128) || e.origin.key!=EventKey(e.occurrence,v.kind,v.stage,v.id) ||
                         !origins.insert(e.origin.key).second) return false;
                     n.events.push_back(v);
