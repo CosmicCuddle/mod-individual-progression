@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+namespace IndividualProgressionForwardOffer { class Inputs; }
+
 namespace IndividualProgressionEarnedAuthority
 {
     struct EvidenceRead;
@@ -23,6 +25,9 @@ namespace IndividualProgressionEarnedAuthority
         std::optional<BoundAssertion> BindForward(std::uint64_t operation,std::uint32_t buyer,
             std::uint32_t account,std::uint32_t policy,std::uint32_t baseline,
             Forward::Sql::Snapshot const& snapshot,bool single);
+        std::optional<BoundAssertion> BindForwardOffer(std::uint64_t operation,std::uint32_t buyer,
+            std::uint32_t account,std::uint32_t policy,std::uint32_t baseline,
+            Forward::Sql::Snapshot const& snapshot,IndividualProgressionForwardOffer::Inputs const& inputs,bool single);
         class BoundAssertion final
         {
             std::uint64_t _operation;
@@ -37,6 +42,8 @@ namespace IndividualProgressionEarnedAuthority
                 std::uint32_t,std::vector<EvidenceRead> const&,bool);
             friend std::optional<BoundAssertion> BindForward(std::uint64_t,std::uint32_t,std::uint32_t,
                 std::uint32_t,std::uint32_t,Forward::Sql::Snapshot const&,bool);
+            friend std::optional<BoundAssertion> BindForwardOffer(std::uint64_t,std::uint32_t,std::uint32_t,
+                std::uint32_t,std::uint32_t,Forward::Sql::Snapshot const&,IndividualProgressionForwardOffer::Inputs const&,bool);
         public:
             [[nodiscard]] std::string For(std::uint64_t operation,std::uint32_t buyer,
                 std::uint32_t account,bool single) const
