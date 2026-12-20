@@ -1,0 +1,68 @@
+// CosmicCuddle: candidate exact forward-evidence preimage assertion.
+// Read-only; this is not entitlement projection or a purchase caller.
+#pragma once
+#include "IndividualProgressionForwardReadSql.h"
+#include <set>
+
+namespace IndividualProgressionForwardAssertion
+{
+    namespace F=IndividualProgressionEarnedAuthority::Forward;
+    namespace S=F::Sql;
+    // Provisional bounded SQL payload, not a gameplay or history limit.
+    // Refuse oversize snapshots; never truncate or substitute a digest.
+    constexpr std::size_t MaxExpectedJson=1024*1024;
+
+    inline std::optional<std::string> Build(F::U32 buyer,F::U32 account,F::U32 policy,
+        F::U32 baseline,S::Snapshot const& snapshot)
+    {
+        // Verify the original exact transport again; never recapture live data.
+        if (!S::Decode(buyer,account,policy,baseline,snapshot.rows))
+            return std::nullopt;
+        std::set<S::Row> unique;
+        std::string json="[";
+        for (auto const& row:snapshot.rows)
+        {
+            if (!unique.insert(row).second) return std::nullopt;
+            if (json.size()>1) json+=',';
+            json+='[';
+            bool first=true;
+            for (auto const& cell:row)
+            {
+                if (!first) json+=',';
+                first=false;
+                if (!cell) json+="null";
+                else
+                {
+                    // Reader transports only ASCII decimal or uppercase HEX.
+                    if (cell->empty() || cell->find_first_not_of("0123456789ABCDEF")!=std::string::npos)
+                        return std::nullopt;
+                    json+='"'; json+=*cell; json+='"';
+                }
+                if (json.size()>MaxExpectedJson) return std::nullopt;
+            }
+            json+=']';
+        }
+        json+=']';
+        if (json.size()>MaxExpectedJson) return std::nullopt;
+        constexpr char hex[]="0123456789ABCDEF";
+        std::string literal="X'";
+        literal.reserve(2*json.size()+3);
+        for (unsigned char c:json) {literal+=hex[c>>4];literal+=hex[c&15];}
+        literal+='\'';
+        std::string array="JSON_ARRAY(a.row_kind";
+        for (std::size_t i=0;i<S::Fields-1;++i) array+=",a.c"+std::to_string(i);
+        array+=")";
+        // Exact set equality: validated expected rows are unique, each must
+        // occur in current rows, and the counts must agree. The reader's
+        // LIMIT includes the overflow sentinel, so additional rows refuse.
+        // Both JSON arrays are rendered within the same server, preserving
+        // string/NULL identity, ordering within each row and all exact bytes.
+        return "(WITH actual AS ("+S::Select(account)+
+            "), expected AS (SELECT j.cells FROM JSON_TABLE(CONVERT("+literal+
+            " USING ascii),'$[*]' COLUMNS(cells JSON PATH '$' ERROR ON EMPTY ERROR ON ERROR)) j)"
+            " SELECT (SELECT COUNT(*) FROM actual)="+std::to_string(snapshot.rows.size())+
+            " AND (SELECT COUNT(*) FROM expected)="+std::to_string(snapshot.rows.size())+
+            " AND NOT EXISTS (SELECT 1 FROM expected e WHERE NOT EXISTS (SELECT 1 FROM actual a WHERE CAST("+
+            array+" AS BINARY)=CAST(e.cells AS BINARY))) )=1";
+    }
+}
