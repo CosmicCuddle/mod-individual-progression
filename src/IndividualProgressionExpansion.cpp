@@ -44,6 +44,7 @@
 #error "Forward confirmation candidate requires the matched protected relog API"
 #endif
 #include "IndividualProgressionForwardOfferSql.h"
+#include "AltProgressionTrustedSaveSql.h"
 #endif
 #include "ScriptedGossip.h"
 
@@ -55,6 +56,41 @@ namespace ReceiptPolicy = IndividualProgressionReceiptPolicy;
 
 namespace
 {
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+    // The isolated forward-confirmation runtime must remain OFF until an
+    // explicitly approved, audited per-process activation contract exists.
+    // A clean inventory or configuration reload cannot confer authority.
+    // This is intentionally not a mutable config toggle or a recovery API.
+    bool ForwardRuntimeActivationApproved() noexcept { return false; }
+
+    void InspectForwardStartup()
+    {
+        namespace T=Acore::AltProgressionTrustedSave;
+        if (sConfigMgr->GetOption<bool>("Cluster.Enabled",false) ||
+            sWorldSessionMgr->GetActiveAndQueuedSessionCount()!=0 ||
+            sWorldSessionMgr->GetPlayerCount()!=0)
+        {
+            LOG_WARN("module","Alt Progression forward startup: exclusive pre-login inspection unavailable; forward runtime remains disabled");
+            return;
+        }
+        auto view=T::InspectStartupRecovery([](std::string const& sql){return CharacterDatabase.Query(sql);});
+        char const* disposition="inventory unavailable";
+        switch (view.state)
+        {
+            case T::StartupRecoveryState::Unavailable: break;
+            case T::StartupRecoveryState::ActiveRealmRequiresSuspension:
+                disposition="active realm requires audited suspension"; break;
+            case T::StartupRecoveryState::SuspendedUnresolved:
+                disposition="suspended realm requires reconciliation"; break;
+            case T::StartupRecoveryState::SuspendedDrained:
+                disposition="suspended drained realm requires explicit activation approval"; break;
+        }
+        LOG_WARN("module","Alt Progression forward startup: {}; domain {}, revision {}, started occurrences {}, pending attempts {}, credited attempts {}, pending settlement intents {}, retained purchases {}, online characters {}; forward runtime remains disabled, no rows changed",
+            disposition,view.domain,view.realmRevision,view.startedOccurrences,view.startedAttempts,
+            view.creditedAttempts,view.pendingSettlementIntents,view.activePurchases,view.onlineCharacters);
+    }
+#endif
+
     // Settings row name and slots. Values: FlagNone / FlagPaid / FlagGrandfathered.
     constexpr char const* PaidExpansionSettingSource = "ip_paid_expansion";
     constexpr uint32 SettingTbc = 0;
@@ -767,7 +803,7 @@ IndividualProgression::ReadControlledExpansionOffer(Player* player,uint8 eraValu
     if (!IsKnownEra(eraValue)) return std::nullopt;
     uint32 const copper=static_cast<Era>(eraValue)==Era::Tbc?T::TbcCopper:T::WrathCopper;
 #if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
-    if (!player || !player->GetSession()) return std::nullopt;
+    if (!ForwardRuntimeActivationApproved() || !player || !player->GetSession()) return std::nullopt;
     namespace O=IndividualProgressionForwardOffer;
     auto display=O::Display::Capture([](std::string const& sql){return CharacterDatabase.Query(sql);},
         player->GetGUID().GetCounter(),player->GetSession()->GetAccountId(),1,1,true);
@@ -869,7 +905,7 @@ IndividualProgression::ReadControlledReferenceOffer(Player* player,
     bool const travel=service==P::Service::Travel;
     if (!travel && service!=P::Service::NextTier && service!=P::Service::Complete) return std::nullopt;
 #if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
-    if (!player || !player->GetSession()) return std::nullopt;
+    if (!ForwardRuntimeActivationApproved() || !player || !player->GetSession()) return std::nullopt;
     namespace O=IndividualProgressionForwardOffer;
     auto const shownLimit=progressionLimit;
     auto const shownDefault=disableDefaultProgression;
@@ -1164,7 +1200,7 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
     // This is an isolated candidate using version-1 trust/baseline schema.
     // Legacy authority is still mandatory; structural evidence grants none.
     namespace O=IndividualProgressionForwardOffer;
-    if (!WorldSession::ProtectedWriteOwnershipEnabled()) return false;
+    if (!ForwardRuntimeActivationApproved() || !WorldSession::ProtectedWriteOwnershipEnabled()) return false;
     bool const single=!referenceOffer.has_value();
     if (single!=expansionOffer.has_value()) return false;
     auto const& display=single?expansionOffer->displayedEvidence:referenceOffer->displayedEvidence;
@@ -1192,7 +1228,7 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
                 !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
                 return false;
 #if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
-            if (!WorldSession::ProtectedWriteOwnershipEnabled() || !evidence ||
+            if (!ForwardRuntimeActivationApproved() || !WorldSession::ProtectedWriteOwnershipEnabled() || !evidence ||
                 progressionLimit!=confirmedLimit || disableDefaultProgression!=confirmedDefaultDisabled ||
                 sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false)!=confirmedPersonalCap ||
                 !O::Matches([](std::string const& sql){return CharacterDatabase.Query(sql);},*evidence,
@@ -1228,7 +1264,7 @@ bool IndividualProgression::QueueControlledPurchasePlan(Player* player,
                 !IsPaidExpansionActive() || !PaidExpansionStoreSaving())
                 return Delivery::Refused;
 #if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
-            if (!WorldSession::ProtectedWriteOwnershipEnabled() || !evidence ||
+            if (!ForwardRuntimeActivationApproved() || !WorldSession::ProtectedWriteOwnershipEnabled() || !evidence ||
                 progressionLimit!=confirmedLimit || disableDefaultProgression!=confirmedDefaultDisabled ||
                 sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false)!=confirmedPersonalCap)
                 return Delivery::Refused;
@@ -1852,6 +1888,11 @@ public:
         static bool invoked=false;
         if (invoked) return;
         invoked=true;
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+        // Independently of the legacy purchase inspection toggle. No startup
+        // write, activation, automatic retry, refund, or release is permitted.
+        InspectForwardStartup();
+#endif
         // Default OFF; do not silently commission a production schema.
         // Shared/cluster writers cannot be proven absent here.
         if (!sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalLoginSnapshot",false) ||
