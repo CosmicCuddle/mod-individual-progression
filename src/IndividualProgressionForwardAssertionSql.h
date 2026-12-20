@@ -61,7 +61,18 @@ namespace IndividualProgressionForwardAssertion
         return "(WITH actual AS ("+S::Select(account)+
             "), expected AS (SELECT j.cells FROM JSON_TABLE(CONVERT("+literal+
             " USING ascii),'$[*]' COLUMNS(cells JSON PATH '$' ERROR ON EMPTY ERROR ON ERROR)) j)"
-            " SELECT (SELECT COUNT(*) FROM actual)="+std::to_string(snapshot.rows.size())+
+            // A pending terminal settlement can already have a committed
+            // event/marker. Exact evidence equality alone is insufficient.
+            // Block forward purchase evidence for the original account (or
+            // current owner of the affected GUID) until audited resolution.
+            // Do not erase/revoke any earned evidence or block other accounts.
+            // Missing intent schema fails closed; only the forward candidate
+            // uses this predicate, never the ordinary gameplay reader.
+            " SELECT NOT EXISTS (SELECT 1 FROM ip_alt_settlement_intent i"
+            " LEFT JOIN characters c ON c.guid=i.character_guid"
+            " WHERE i.state=0 AND (i.account_id="+std::to_string(account)+
+            " OR c.account="+std::to_string(account)+"))"
+            " AND (SELECT COUNT(*) FROM actual)="+std::to_string(snapshot.rows.size())+
             " AND (SELECT COUNT(*) FROM expected)="+std::to_string(snapshot.rows.size())+
             " AND NOT EXISTS (SELECT 1 FROM expected e WHERE NOT EXISTS (SELECT 1 FROM actual a WHERE CAST("+
             array+" AS BINARY)=CAST(e.cells AS BINARY))) )=1";
