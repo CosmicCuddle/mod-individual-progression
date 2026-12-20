@@ -45,6 +45,7 @@
 #endif
 #include "IndividualProgressionForwardOfferSql.h"
 #include "AltProgressionTrustedSaveSql.h"
+#include "AltProgressionSettlementRecoveryRead.h"
 #endif
 #include "ScriptedGossip.h"
 
@@ -88,6 +89,20 @@ namespace
         LOG_WARN("module","Alt Progression forward startup: {}; domain {}, revision {}, started occurrences {}, pending attempts {}, credited attempts {}, pending settlement intents {}, pending allocation intents {}, retained purchases {}, online characters {}; forward runtime remains disabled, no rows changed",
             disposition,view.domain,view.realmRevision,view.startedOccurrences,view.startedAttempts,
             view.creditedAttempts,view.pendingSettlementIntents,view.pendingAllocationIntents,view.activePurchases,view.onlineCharacters);
+        auto allocations=T::InspectPendingAllocations([](std::string const& sql){return CharacterDatabase.Query(sql);});
+        if (!allocations.available || allocations.rows.size()!=view.pendingAllocationIntents)
+        {
+            LOG_WARN("module","Alt Progression allocation recovery inventory unavailable, inconsistent or exceeds bound; runtime remains disabled");
+            return;
+        }
+        for (auto const& row:allocations.rows)
+        {
+            char const* observation="unverified";
+            if (row.observation==T::PendingAllocationObservation::NoMatchingOccurrence) observation="no matching occurrence (not proof of noncommit)";
+            else if (row.observation==T::PendingAllocationObservation::ExactStartedPair) observation="exact started pair (not acknowledgement)";
+            LOG_WARN("module","Alt Progression retained allocation: domain {}, character {}, original account {}, current account {}, epoch {}, observed sequence {}, attempt {}, {}; no clearance",
+                row.domain,row.guid,row.account,row.currentAccount,row.epoch,row.sequence,row.attempt,observation);
+        }
     }
 #endif
 
