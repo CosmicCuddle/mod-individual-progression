@@ -225,7 +225,8 @@ namespace IndividualProgressionManagedPurchase
     // Only after external fresh eligibility/quote validation and draining prior
     // writers. This is a candidate builder, not the production eligibility owner.
     inline CharacterDatabaseTransaction Reserve(Owner const& o, std::uint64_t revision,
-        P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch)
+        P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch,
+        bool sharedAdmissionFixture=false)
     {
         if (!Valid(o) || !revision || revision > std::numeric_limits<std::uint64_t>::max()-4 ||
             !epoch || q.buyerGuid != o.guid || q.account != o.account ||
@@ -238,8 +239,14 @@ namespace IndividualProgressionManagedPurchase
             " WHERE guid={} AND account_id={} AND epoch={} AND epoch=({}) AND revision={}",
             o.guid,o.account,q.sessionEpoch,ExactEpoch(o),revision));
         AssertInTransaction(tx,q.operationId,3,"ROW_COUNT()=1");
+        // Explicit isolated fixture only. The existing owner CAS already
+        // holds the common row; check Challenge before any purchase journal.
+        // Missing schema fails the shared candidate, never a silent bypass.
+        auto const sharedGuard=sharedAdmissionFixture ?
+            StringFormat(" AND NOT EXISTS (SELECT 1 FROM naxx_challenge_payment_attempt WHERE open_guid={})",o.guid) :
+            std::string{};
         AssertInTransaction(tx,q.operationId,4,OwnedActive(o,revision+1) +
-            " AND " + ClearOperation(o) + " AND " + SnapshotPredicate(before) +
+            " AND " + ClearOperation(o) + sharedGuard + " AND " + SnapshotPredicate(before) +
             StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel WHERE operation_id={})",q.operationId));
 
         auto raw = before.expansionRowPresent ?
@@ -452,6 +459,14 @@ namespace IndividualProgressionManagedPurchase
         if (outcome==P::Outcome::VerifiedNoEffect)
             return Detail::ReleaseRejected(p.fence.key,p.fence.revision+1,p.quote,p.before,true);
         throw std::invalid_argument("unknown settlement");
+    }
+
+    // No caller in the production module. Explicit fixture entry point,
+    // not a replacement for existing managed or offline purchase paths.
+    inline CharacterDatabaseTransaction ReserveSharedAdmissionFixture(Plan const& p)
+    {
+        Require(p);
+        return Detail::Reserve(p.fence.key,p.fence.revision,p.quote,p.before,p.purchaseEpoch,true);
     }
 
     inline std::string Reserved(Plan const& p)
