@@ -1667,12 +1667,12 @@ WorldSession::ManagedIpPurchaseResult WorldSession::FinishManagedIpExpansionPurc
     return commit?Result::VerifiedCommit:Result::VerifiedNoEffect;
 }
 
+#endif
 bool IndividualProgression::MatchesManagedExpansionDelivery(Player* player,P::PreparedExpansion const& plan,P::Outcome outcome)
 {
     auto live=CaptureExpansionPurchasePreimage(player);
     return live && P::MatchesExpansionDelivery(plan,outcome,*live);
 }
-#endif
 
 std::optional<P::Snapshot> IndividualProgression::ReadManagedExpansionPurchaseSnapshot(
     Player* player,W::ManagedCharacterCoordinator& coordinator,W::DurableCharacterFence const& fence,

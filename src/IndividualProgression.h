@@ -715,11 +715,9 @@ public:
         IndividualProgressionAltPurchase::PreparedExpansion const& plan,
         bool exclusiveWritersAndMoneyHooksVerified);
     // Final owner-context delivery, only after exact durable settlement.
-#ifdef COSMIC_MANAGED_IP_EXPANSION_PURCHASE_API_VERSION
     bool MatchesManagedExpansionDelivery(Player* player,
         IndividualProgressionAltPurchase::PreparedExpansion const& plan,
         IndividualProgressionAltPurchase::Outcome outcome);
-#endif
     bool DeliverManagedExpansionPurchase(Player* player,
         Acore::CharacterWriteOrdering::ManagedCharacterCoordinator& coordinator,
         Acore::CharacterWriteOrdering::DurableCharacterFence const& originalFence,
