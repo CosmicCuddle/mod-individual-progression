@@ -796,6 +796,8 @@ private:
     std::optional<ControlledReferenceOffer> ReadControlledReferenceOffer(Player* player,
         IndividualProgressionAltPurchase::Service service,bool queued);
     friend class WorldSession;
+    bool QueueConfirmedManagedPurchase(Player* player,ControlledExpansionOffer const& shown);
+    bool QueueConfirmedManagedPurchase(Player* player,ControlledReferenceOffer const& shown);
     IndividualProgressionExpansionPolicy::PurchaseResult CanPurchaseExpansionInternal(
         Player* player,uint8 eraValue,uint32 costCopper,uint64 ownReservation);
     // Local cache only. A durable travel receipt is published only by

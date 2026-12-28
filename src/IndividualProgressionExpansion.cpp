@@ -797,8 +797,15 @@ IndividualProgression::ReadControlledPurchaseSnapshot(Player* player,bool queued
         " AND q.quest BETWEEN 66001 AND 66018 AND (q.active IS NULL OR q.active<>1))"
         " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone m WHERE m.buyer_guid=c.guid AND m.stage NOT BETWEEN 1 AND 7)"
         " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.buyer_guid=c.guid)"
-        " AND NOT EXISTS (SELECT 1 FROM cosmic_character_owner_active a WHERE a.guid=c.guid)",
-        live->guid,live->account);
+        " AND {}",
+        live->guid,live->account,
+#if defined(COSMIC_MANAGED_IP_CONFIRMED_OFFER_API_VERSION)
+        // Read-only gossip display, NOT an owner fence or authority to
+        // charge. Exact native ownership is mandatory on consumption.
+        WorldSession::ManagedIpOfferModeRequested() ?
+            "EXISTS (SELECT 1 FROM cosmic_character_owner_active a WHERE a.guid=c.guid AND a.account_id=c.account)" :
+#endif
+            "NOT EXISTS (SELECT 1 FROM cosmic_character_owner_active a WHERE a.guid=c.guid)");
     if (!row || row->GetRowCount()!=1) return std::nullopt;
     auto* f=row->Fetch();
     for (unsigned i=0;i<7;++i) if (f[i].IsNull()) return std::nullopt;
@@ -1123,6 +1130,12 @@ IndividualProgression::PrepareConfirmedRelogPurchase(Player* player,ControlledRe
 
 bool IndividualProgression::QueueConfirmedProtectedPurchase(Player* player,ControlledExpansionOffer const& shown)
 {
+#if defined(COSMIC_MANAGED_IP_CONFIRMED_OFFER_API_VERSION) && defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION)
+    // Native and legacy modes are exclusive. Refusal in native mode
+    // is not permission to use the old controlled-relog debit path.
+    if (WorldSession::ManagedIpOfferModeRequested())
+        return QueueConfirmedManagedPurchase(player,shown);
+#endif
 #if defined(COSMIC_PROTECTED_SUCCESSOR_LOGIN_API_VERSION) && defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION)
     if (!WorldSession::ProtectedWriteOwnershipEnabled() ||
         !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalVezrathPurchases",false) ||
@@ -1140,6 +1153,12 @@ bool IndividualProgression::QueueConfirmedProtectedPurchase(Player* player,Contr
 
 bool IndividualProgression::QueueConfirmedProtectedPurchase(Player* player,ControlledReferenceOffer const& shown)
 {
+#if defined(COSMIC_MANAGED_IP_CONFIRMED_OFFER_API_VERSION) && defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION)
+    // Native and legacy modes are exclusive. Refusal in native mode
+    // is not permission to use the old controlled-relog debit path.
+    if (WorldSession::ManagedIpOfferModeRequested())
+        return QueueConfirmedManagedPurchase(player,shown);
+#endif
 #if defined(COSMIC_PROTECTED_SUCCESSOR_LOGIN_API_VERSION) && defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION)
     if (!WorldSession::ProtectedWriteOwnershipEnabled() ||
         !sConfigMgr->GetOption<bool>("CosmicAltProgression.ExperimentalVezrathPurchases",false) ||
@@ -1152,6 +1171,64 @@ bool IndividualProgression::QueueConfirmedProtectedPurchase(Player* player,Contr
 #else
     (void)player; (void)shown;
     return false;
+#endif
+}
+
+bool IndividualProgression::QueueConfirmedManagedPurchase(Player* player,ControlledExpansionOffer const& shown)
+{
+#if defined(COSMIC_MANAGED_IP_CONFIRMED_OFFER_API_VERSION) && defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION)
+    namespace P=IndividualProgressionAltPurchase;
+    namespace W=Acore::CharacterWriteOrdering;
+    namespace M=IndividualProgressionManagedPurchase;
+    if (!player || !player->GetSession() || !IsKnownEra(shown.era)) return false;
+    auto* session=player->GetSession();
+    auto* owner=sWorldSessionMgr->GetManagedCharacterCoordinator();
+    auto fence=session->ReadConfirmedManagedIpFence(player,shown.era);
+    if (!owner || !fence) return false;
+    auto fresh=ReadControlledExpansionOffer(player,shown.era);
+    auto before=ReadManagedExpansionPurchaseSnapshot(player,*owner,*fence,true);
+    if (!fresh || !before || fresh->era!=shown.era || fresh->copper!=shown.copper ||
+        !P::SameSnapshot(shown.before,fresh->before) || !P::SameSnapshot(shown.before,*before)) return false;
+    auto epoch=ControlledPurchaseEpoch();
+    if (!epoch) return false;
+    auto id=session->AllocateManagedIpQuoteIdentity(player,shown.era,*fence);
+    if (!id) return false;
+    auto service=static_cast<Era>(shown.era)==Era::Tbc?P::Service::Tbc:P::Service::Wrath;
+    uint8 const stage=service==P::Service::Tbc?7:13;
+    auto prepared=P::PrepareConfirmedRelog(id->operationId,id->sessionEpoch,id->stateVersion,id->guid,id->account,
+        service,stage,stage,0,0,0,shown.copper,*before,*epoch);
+    if (!prepared) return false;
+    M::Plan plan{*fence,prepared->quote,prepared->before,*epoch,true};
+    return session->BeginManagedIpExpansionPurchase(plan);
+#else
+    (void)player; (void)shown; return false;
+#endif
+}
+
+bool IndividualProgression::QueueConfirmedManagedPurchase(Player* player,ControlledReferenceOffer const& shown)
+{
+#if defined(COSMIC_MANAGED_IP_CONFIRMED_OFFER_API_VERSION) && defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION)
+    namespace P=IndividualProgressionAltPurchase;
+    if (!player || !player->GetSession()) return false;
+    auto* session=player->GetSession();
+    auto* owner=sWorldSessionMgr->GetManagedCharacterCoordinator();
+    auto const token=static_cast<uint8>(16+static_cast<uint8>(shown.service));
+    auto fence=session->ReadConfirmedManagedIpFence(player,token);
+    if (!owner || !fence) return false;
+    auto fresh=ReadManagedReferenceOffer(player,*owner,*fence,shown.service);
+    if (!fresh || !SameReferenceOffer(shown,*fresh)) return false;
+    auto epoch=ControlledPurchaseEpoch();
+    if (!epoch) return false;
+    auto id=session->AllocateManagedIpQuoteIdentity(player,token,*fence);
+    if (!id) return false;
+    auto prepared=P::PrepareConfirmedRelog(id->operationId,id->sessionEpoch,id->stateVersion,id->guid,id->account,
+        shown.service,shown.tariff.start,shown.tariff.target,shown.ceiling,shown.referenceGuid,
+        shown.preferenceRevision,shown.tariff.total,shown.before,*epoch);
+    if (!prepared) return false;
+    auto plan=PrepareManagedReferencePurchase(player,*owner,*fence,shown,prepared->quote,*epoch);
+    return plan && session->BeginManagedIpExpansionPurchase(*plan);
+#else
+    (void)player; (void)shown; return false;
 #endif
 }
 
@@ -1612,6 +1689,15 @@ bool WorldSession::BeginManagedIpExpansionPurchase(M::Plan const& plan)
         _challengeRewardCreationActive || _heldChallengeRewardCreation || _heldChallengeRewardCreationItem ||
         _pendingChallengeRewardMail || _pendingChallengeRewardItem || _completedChallengeRewardMail ||
         HasControlledRelogSavePending() || !ValidNativeExpansionPlan(plan)) return false;
+#if defined(COSMIC_MANAGED_IP_CONFIRMED_OFFER_API_VERSION)
+    uint8 const serviceToken=NativeReferenceService(plan.quote.service)?
+        static_cast<uint8>(16+static_cast<uint8>(plan.quote.service)):
+        static_cast<uint8>(plan.quote.service==P::Service::Tbc?IndividualProgressionExpansionPolicy::Era::Tbc:
+            IndividualProgressionExpansionPolicy::Era::Wrath);
+    if (!ManagedIpOfferModeRequested() || HasManagedIpPurchasePending() ||
+        !MatchesControlledQuoteIdentity(player,{plan.quote.operationId,plan.quote.sessionEpoch,plan.quote.stateVersion,
+            plan.quote.buyerGuid,plan.quote.account,serviceToken})) return false;
+#endif
     _managedIpPurchaseActive=true;
     struct Reset { bool& active; ~Reset(){active=false;} } reset{_managedIpPurchaseActive};
     if (!MatchesManagedIpPurchaseContext(plan,ManagedIpPurchasePhase::Reserve,false) ||
@@ -1640,12 +1726,18 @@ bool WorldSession::BeginManagedIpExpansionPurchase(M::Plan const& plan)
     if (!MatchesManagedIpPurchaseContext(plan,ManagedIpPurchasePhase::Reserve,false)) return false;
     auto builders=NativeCoordinatorSql(plan);
     _pendingManagedIpPurchase=std::make_shared<M::Plan const>(plan);
+#if defined(COSMIC_MANAGED_IP_CONFIRMED_OFFER_API_VERSION)
+    _managedIpPurchasePendingFlag.store(true);
+#endif
     auto held=owner->BeginPurchaseInternal(plan.fence.key,plan.quote.operationId,true);
     if (!held) return false; // conservative retained original; no fallback
     W::ManagedSessionAttachment session{_managedSessionToken,_altOwnerAttachmentGeneration};
     if (!owner->MatchesSessionAttachment(plan.fence,session) ||
         !owner->SubmitPurchaseInternal(std::move(builders),true))
     { owner->BlockNativePurchase(plan.fence,session,plan.quote.operationId); return false; }
+#if defined(COSMIC_MANAGED_IP_CONFIRMED_OFFER_API_VERSION)
+    _managedIpPurchasePoll=[](WorldSession& session){session.AdvanceManagedIpPurchase();};
+#endif
     return true;
 }
 
@@ -1680,6 +1772,9 @@ bool WorldSession::DecideManagedIpExpansionPurchase(M::Plan const& plan,P::Quote
             P::SameSnapshot(rechecked->before,plan.before) && P::SameSnapshot(rechecked->after,*after);
     }
     if (!MatchesManagedIpPurchaseContext(plan,ManagedIpPurchasePhase::Decide,true)) return false;
+#if defined(COSMIC_MANAGED_IP_CONFIRMED_OFFER_API_VERSION)
+    authorize=authorize && ManagedIpOfferModeRequested();
+#endif
     return owner->DecideReservedPurchaseInternal(plan.fence.key,plan.quote.operationId,authorize,true);
 }
 
@@ -1841,8 +1936,80 @@ WorldSession::ManagedIpPurchaseResult WorldSession::FinishManagedIpExpansionPurc
     auto result=owner->CompleteNativePurchaseRelease(plan.fence,session,plan.quote.operationId);
     if (!result || *result!=outcome) return Result::Held;
     _pendingManagedIpPurchase.reset();
+#if defined(COSMIC_MANAGED_IP_CONFIRMED_OFFER_API_VERSION)
+    _managedIpPurchasePoll=nullptr;
+    _managedIpPurchasePendingFlag.store(false);
+#endif
     return commit?Result::VerifiedCommit:Result::VerifiedNoEffect;
 }
+
+#if defined(COSMIC_MANAGED_IP_CONFIRMED_OFFER_API_VERSION)
+// Actual world-manager poll, retaining the exact original plan; no
+// map-thread submission or retry of an uncertain operation.
+void WorldSession::AdvanceManagedIpPurchase()
+{
+    using State=W::ManagedCharacterCoordinator::State;
+    using Result=ManagedIpPurchaseResult;
+    auto plan=_pendingManagedIpPurchase;
+    auto* owner=sWorldSessionMgr->GetManagedCharacterCoordinator();
+    auto* player=GetPlayer();
+    auto hold=[&]()
+    {
+        _managedIpPurchasePoll=nullptr;
+        if (player && GetPlayer()==player)
+            player->SendSystemMessage("Purchase retained for verification. Do not repeat the purchase.");
+    };
+    if (!plan || !owner || !MatchesManagedCharacterAttachment(*owner,plan->fence,player))
+    { hold(); return; }
+    switch (owner->Status(plan->fence.key.guid).value_or(State::Blocked))
+    {
+        case State::PurchaseWaiting:
+        case State::PurchaseProof:
+        case State::PurchaseNativeReleaseProof:
+            return;
+        case State::PurchaseReserved:
+            if (!DecideManagedIpExpansionPurchase(*plan,plan->quote)) hold();
+            return;
+        case State::PurchaseReconcile:
+            if (!ReconcileManagedIpExpansionPurchase(*plan)) hold();
+            return;
+        case State::PurchaseNativeSettledHeld:
+        case State::PurchaseNativeReleaseReady:
+            break;
+        default:
+            hold(); return;
+    }
+    auto result=FinishManagedIpExpansionPurchase(*plan);
+    if (result==Result::Pending) return;
+    if (result==Result::Held) { hold(); return; }
+    // Only after the original verified release. A refresh is not a new
+    // payment. Do not send another character the original outcome.
+    if (GetPlayer()!=player || !IsAltProgressionOwnerCallback(player)) return;
+    if (result==Result::VerifiedNoEffect)
+    {
+        player->SendSystemMessage("Purchase was not completed. No gold was charged.");
+        return;
+    }
+    player->UpdateObjectVisibility();
+    switch (plan->quote.service)
+    {
+        case P::Service::Travel:
+            player->SendSystemMessage("Early Flight Paths purchased. Normal faction, discovery and fares still apply.");
+            break;
+        case P::Service::NextTier:
+        case P::Service::Complete:
+            player->UpdateForQuestWorldObjects();
+            player->SendSystemMessage("Vanilla progression purchase completed.");
+            break;
+        case P::Service::Tbc:
+            player->SendSystemMessage("The Burning Crusade access purchased. Complete Into the Breach (10259).");
+            break;
+        case P::Service::Wrath:
+            player->SendSystemMessage("Wrath of the Lich King access purchased. Earn the next raid tier normally.");
+            break;
+    }
+}
+#endif
 
 #endif
 bool IndividualProgression::MatchesManagedExpansionDelivery(Player* player,P::PreparedExpansion const& plan,P::Outcome outcome)
