@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CosmicCuddle/azerothcore-wotlk
-          ref: a7e2b9a9c2f1d93f4947c79982b693d5aa9bde6b
+          ref: f1579952dce364e4428ea94b3b71d7c325215802
           path: core
           persist-credentials: false
       - name: Checkout exact adapter candidate as module
@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C core rev-parse HEAD)" = a7e2b9a9c2f1d93f4947c79982b693d5aa9bde6b
+          test "$(git -C core rev-parse HEAD)" = f1579952dce364e4428ea94b3b71d7c325215802
           test "$(git -C core/modules/mod-individual-progression rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C core/modules/mod-individual-progression status --porcelain)" = ""
           echo "CORE_REF=$(git -C core rev-parse HEAD)"
