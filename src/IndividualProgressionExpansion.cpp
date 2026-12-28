@@ -1725,6 +1725,14 @@ bool WorldSession::BeginManagedIpExpansionPurchase(M::Plan const& plan)
         return false;
     if (!MatchesManagedIpPurchaseContext(plan,ManagedIpPurchasePhase::Reserve,false)) return false;
     auto builders=NativeCoordinatorSql(plan);
+#if defined(COSMIC_MANAGED_IP_CONFIRMED_OFFER_API_VERSION)
+    // Final check after all read-only quote and evidence construction.
+    // A DB read that consumed the remaining offer lifetime cannot debit.
+    if (!MatchesManagedIpConfirmation(player,serviceToken) ||
+        !MatchesControlledQuoteIdentity(player,{plan.quote.operationId,plan.quote.sessionEpoch,plan.quote.stateVersion,
+            plan.quote.buyerGuid,plan.quote.account,serviceToken}) ||
+        !owner->MatchesAttachedFence(plan.fence)) return false;
+#endif
     _pendingManagedIpPurchase=std::make_shared<M::Plan const>(plan);
 #if defined(COSMIC_MANAGED_IP_CONFIRMED_OFFER_API_VERSION)
     _managedIpPurchasePendingFlag.store(true);
