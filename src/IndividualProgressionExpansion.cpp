@@ -607,6 +607,12 @@ void IndividualProgression::LoadPaidExpansionEntitlement(Player* player)
 
 PurchaseResult IndividualProgression::CanPurchaseExpansion(Player* player, uint8 eraValue, uint32 costCopper)
 {
+    return CanPurchaseExpansionInternal(player,eraValue,costCopper,0);
+}
+
+PurchaseResult IndividualProgression::CanPurchaseExpansionInternal(Player* player,uint8 eraValue,uint32 costCopper,uint64 ownReservation)
+{
+    (void)ownReservation; // older IP/Core builds keep the public path unchanged
     if (!player || !player->IsInWorld() || player->IsBeingTeleportedFar() ||
         costCopper > static_cast<uint32>(std::numeric_limits<int32>::max()))
         return PurchaseResult::InvalidRequest;
@@ -678,8 +684,8 @@ PurchaseResult IndividualProgression::CanPurchaseExpansion(Player* player, uint8
         auto const guid=player->GetGUID().GetCounter();
         auto const account=player->GetSession()->GetAccountId();
         bool const wrath=static_cast<Era>(eraValue)==Era::Wrath;
-        if (!(!wrath && X::HasSettledPurchasedVanillaFinal(guid,account)) &&
-            !X::HasAuthorizedLegacyFinal(guid,account,wrath))
+        if (!(!wrath && X::HasSettledPurchasedVanillaFinal(guid,account,ownReservation)) &&
+            !X::HasAuthorizedLegacyFinal(guid,account,wrath,ownReservation))
             return PurchaseResult::EntryUnavailable;
     }
 #endif
@@ -1656,7 +1662,19 @@ bool WorldSession::DecideManagedIpExpansionPurchase(M::Plan const& plan,P::Quote
         authorize=P::SameQuote(plan.quote,fresh) && sIndividualProgression->RevalidateManagedReferencePurchase(player,plan);
     else
     {
-        auto rechecked=sIndividualProgression->PrepareExpansionPurchase(player,plan.quote,fresh,plan.before,plan.purchaseEpoch);
+        // Only the actual positively reserved original operation may
+        // be excluded from the legacy final-stage active-operation guard.
+        if (owner->Status(plan.fence.key.guid)!=W::ManagedCharacterCoordinator::State::PurchaseReserved)
+            return false;
+        auto proof=CharacterDatabase.Query("SELECT IF(({}),1,0)",M::Reserved(plan));
+        if (!proof || proof->GetRowCount()!=1 || proof->GetFieldCount()!=1 ||
+            proof->Fetch()[0].IsNull() || proof->Fetch()[0].Get<uint32>()!=1)
+            return false;
+        auto live=sIndividualProgression->CaptureExpansionPurchasePreimage(player);
+        auto const era=static_cast<uint8>(plan.quote.service==P::Service::Tbc?IndividualProgressionExpansionPolicy::Era::Tbc:
+            IndividualProgressionExpansionPolicy::Era::Wrath);
+        auto eligible=sIndividualProgression->CanPurchaseExpansionInternal(player,era,plan.quote.copper,plan.quote.operationId);
+        auto rechecked=live?P::PrepareExpansion(plan.quote,fresh,plan.before,*live,eligible,plan.purchaseEpoch):std::nullopt;
         auto after=P::ExpectedAfter(plan.quote,plan.before,plan.purchaseEpoch);
         authorize=rechecked && after && P::SameQuote(rechecked->quote,plan.quote) &&
             P::SameSnapshot(rechecked->before,plan.before) && P::SameSnapshot(rechecked->after,*after);

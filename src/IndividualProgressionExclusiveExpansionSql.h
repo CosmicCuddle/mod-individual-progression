@@ -654,16 +654,30 @@ namespace IndividualProgressionExclusiveExpansion
             " WHERE m.stage=7 AND c.guid={} AND c.account={} AND c.deleteDate IS NULL"
             " AND o.service IN (1,2) AND o.target_stage=7 AND o.start_stage<7"
             " AND EXISTS (SELECT 1 FROM character_queststatus_rewarded q WHERE q.guid=c.guid AND q.quest=66007 AND q.active=1)"
-            " AND r.write_sequence=o.state_revision AND r.write_fence=o.session_epoch"
+            " AND ((r.write_sequence=o.state_revision AND r.write_fence=o.session_epoch"
             " AND r.write_token=UNHEX(CONCAT(LPAD(HEX(o.session_epoch),16,'0'),LPAD(HEX(o.operation_id),16,'0')))"
             " AND (SELECT COUNT(*) FROM ip_alt_managed_assertion a WHERE a.operation_id=o.operation_id"
             " AND a.phase IN (60,61,62,63,64,65) AND a.ok=1)=6"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_reserved_fence f WHERE f.operation_id=o.operation_id)"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect e WHERE e.operation_id=o.operation_id))"
+            // Managed settlement has a different exact positive receipt.
+            // Neither raw stage7 nor a reserved/effect-only operation is proof.
+            " OR (EXISTS (SELECT 1 FROM ip_alt_managed_reserved_fence f JOIN ip_alt_managed_effect e"
+            " ON e.operation_id=f.operation_id AND e.buyer_guid=f.buyer_guid AND e.account_id=f.account_id"
+            " AND e.lease_epoch=f.lease_epoch AND e.reserved_revision=f.reserved_revision"
+            " AND e.effect_revision=f.reserved_revision+1 AND e.claim_token=f.claim_token"
+            " WHERE f.operation_id=o.operation_id AND f.buyer_guid=o.buyer_guid AND f.account_id=o.buyer_account"
+            " AND f.lease_epoch=o.session_epoch AND f.reserved_revision>=2"
+            " AND r.write_sequence=e.effect_revision AND r.write_fence=e.lease_epoch AND r.write_token=e.claim_token)"
+            " AND (SELECT COUNT(*) FROM ip_alt_managed_assertion a WHERE a.operation_id=o.operation_id"
+            " AND a.phase IN (1,2,3,4,5,6,7,8,20,21,22,23) AND a.ok=1)=12"
+            " AND (SELECT COUNT(*) FROM ip_alt_managed_assertion a WHERE a.operation_id=o.operation_id"
+            " AND a.phase>10+o.start_stage AND a.phase<=17 AND a.ok=1)=7-o.start_stage))"
             " AND (SELECT COUNT(*) FROM ip_alt_purchased_milestone p WHERE p.operation_id=o.operation_id)=o.target_stage-o.start_stage"
             " AND (SELECT COUNT(*) FROM ip_alt_purchased_milestone p WHERE p.operation_id=o.operation_id"
             " AND p.buyer_guid=o.buyer_guid AND p.stage>o.start_stage AND p.stage<=o.target_stage)=o.target_stage-o.start_stage"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.buyer_guid=c.guid AND a.operation_id<>{})"
-            " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_reserved_fence f WHERE f.operation_id=o.operation_id)"
-            " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect e WHERE e.operation_id=o.operation_id)"
+            " AND NOT EXISTS (SELECT 1 FROM ip_alt_active_operation a WHERE a.operation_id=o.operation_id)"
             " AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel x WHERE x.operation_id=o.operation_id)"
             " AND o.ceiling_stage=7 AND o.operation_id>0 AND o.session_epoch>0"
             " AND o.reference_guid>0 AND o.reference_guid<>o.buyer_guid"
@@ -671,7 +685,7 @@ namespace IndividualProgressionExclusiveExpansion
             " AND {})",guid,account,ownReservation,FinalVanillaTariffProof());
     }
 
-    inline bool HasSettledPurchasedVanillaFinal(uint32 guid,uint32 account)
+    inline bool HasSettledPurchasedVanillaFinal(uint32 guid,uint32 account,uint64 ownReservation=0)
     {
         if (!guid || !account) return false;
         auto schema=CharacterDatabase.Query(
@@ -681,7 +695,7 @@ namespace IndividualProgressionExclusiveExpansion
             "'ip_alt_managed_reserved_fence','ip_alt_managed_effect','ip_alt_managed_cancel','ip_alt_active_operation')");
         if (!schema || schema->GetRowCount()!=1 || schema->Fetch()[0].IsNull() ||
             schema->Fetch()[0].Get<uint64>()!=8) return false;
-        auto row=CharacterDatabase.Query("SELECT IF(({}),1,0)",SettledVanillaFinalProof(guid,account));
+        auto row=CharacterDatabase.Query("SELECT IF(({}),1,0)",SettledVanillaFinalProof(guid,account,ownReservation));
         return row && row->GetRowCount()==1 && !row->Fetch()[0].IsNull() && row->Fetch()[0].Get<uint32>()==1;
     }
 
@@ -724,7 +738,7 @@ namespace IndividualProgressionExclusiveExpansion
     // progress. No automatic promotion of raw markers or purchased stages.
     // The evidence writer is an owner-approved offline migration, not this
     // runtime reader. Ownership/marker checks are repeated on each read.
-    inline std::optional<LegacyAuthorization> ReadLegacyAuthorization(uint32 guid,uint32 account)
+    inline std::optional<LegacyAuthorization> ReadLegacyAuthorization(uint32 guid,uint32 account,uint64 ownReservation=0)
     {
         if (!guid || !account) return std::nullopt;
         if (!LegacyAuthorizationSchemaPresent()) return std::nullopt;
@@ -733,7 +747,7 @@ namespace IndividualProgressionExclusiveExpansion
             " FROM ip_alt_legacy_authorization a"
             " JOIN characters c ON c.guid=a.character_guid AND c.account=a.account_id"
             " WHERE c.guid={} AND c.account={} AND {}",
-            guid,account,LegacyAuthorizationPredicate());
+            guid,account,LegacyAuthorizationPredicate(ownReservation));
         if (!row || row->GetRowCount()!=1) return std::nullopt;
         auto* f=row->Fetch();
         if (f[0].IsNull() || f[1].IsNull() || f[2].IsNull()) return std::nullopt;
@@ -744,9 +758,9 @@ namespace IndividualProgressionExclusiveExpansion
         return proof;
     }
 
-    inline bool HasAuthorizedLegacyFinal(uint32 guid,uint32 account,bool wrath)
+    inline bool HasAuthorizedLegacyFinal(uint32 guid,uint32 account,bool wrath,uint64 ownReservation=0)
     {
-        auto proof=ReadLegacyAuthorization(guid,account);
+        auto proof=ReadLegacyAuthorization(guid,account,ownReservation);
         return proof && (proof->earnedFinalMask & (wrath?2u:1u));
     }
 
