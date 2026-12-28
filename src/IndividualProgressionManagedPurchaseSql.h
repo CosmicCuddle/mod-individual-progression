@@ -8,7 +8,10 @@
 #include "ManagedCharacterCoordinator.h"
 #include "IndividualProgressionAltPurchaseReadback.h"
 #include <limits>
+#include <memory>
 #include <stdexcept>
+
+namespace IndividualProgressionExclusiveExpansion { struct ReferenceSelectionGuard; }
 
 namespace IndividualProgressionManagedPurchase
 {
@@ -238,8 +241,10 @@ namespace IndividualProgressionManagedPurchase
     // writers. This is a candidate builder, not the production eligibility owner.
     inline CharacterDatabaseTransaction Reserve(Owner const& o, std::uint64_t revision,
         P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch,
-        bool sharedAdmissionFixture=false,bool nativeShared=false)
+        bool sharedAdmissionFixture=false,bool nativeShared=false,std::string const& nativeDebitGuard={})
     {
+        if (!nativeShared && !nativeDebitGuard.empty())
+            throw std::invalid_argument("native debit guard on legacy purchase");
         if (sharedAdmissionFixture && nativeShared)
             throw std::invalid_argument("fixture and native owner scope are distinct");
         if (!Valid(o) || !revision || revision > std::numeric_limits<std::uint64_t>::max()-4 ||
@@ -260,7 +265,7 @@ namespace IndividualProgressionManagedPurchase
             StringFormat(" AND NOT EXISTS (SELECT 1 FROM naxx_challenge_payment_attempt WHERE open_guid={})",o.guid) :
             std::string{};
         AssertInTransaction(tx,q.operationId,4,OwnedActive(o,revision+1) +
-            " AND " + ClearOperation(o) + sharedGuard + SharedGuard(o,nativeShared) + " AND " + SnapshotPredicate(before) +
+            " AND " + ClearOperation(o) + sharedGuard + SharedGuard(o,nativeShared) + " AND " + SnapshotPredicate(before) + nativeDebitGuard +
             StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel WHERE operation_id={})",q.operationId));
 
         auto raw = before.expansionRowPresent ?
@@ -328,15 +333,18 @@ namespace IndividualProgressionManagedPurchase
     // Never call through the historical keyed dispatcher as well; this
     // fixture uses the lease row itself as its single writer lock.
     inline CharacterDatabaseTransaction Apply(Owner const& o, std::uint64_t reservedRevision,
-        P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch,bool nativeShared=false)
+        P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch,bool nativeShared=false,
+        std::string const& nativeDebitGuard={})
     {
+        if (!nativeShared && !nativeDebitGuard.empty())
+            throw std::invalid_argument("native debit guard on legacy purchase");
         if (!ValidLeaseQuote(o,reservedRevision,q) || reservedRevision < 2 || !epoch || !P::ExpectedAfter(q,before,epoch))
             throw std::invalid_argument("invalid leased purchase");
         auto tx = CharacterDatabase.BeginTransaction();
         AdvanceExact(tx,o,q,reservedRevision,6);
         AssertInTransaction(tx,q.operationId,7,
             OwnedActive(o,reservedRevision+1)+" AND "+ReservationPredicate(q,before,epoch)+
-            " AND "+ExactReservationFence(o,reservedRevision,q)+SharedGuard(o,nativeShared));
+            " AND "+ExactReservationFence(o,reservedRevision,q)+SharedGuard(o,nativeShared)+nativeDebitGuard);
         BuildPurchase(q,before,epoch)(tx);
         AssertInTransaction(tx,q.operationId,8,ExactNewProvenance(q)+SharedGuard(o,nativeShared));
         tx->Append(StringFormat("INSERT INTO ip_alt_managed_effect(operation_id,buyer_guid,account_id,"
@@ -433,6 +441,11 @@ namespace IndividualProgressionManagedPurchase
         P::Snapshot before;
         uint32_t purchaseEpoch;
         bool nativeSharedOwner=false; // isolated typed candidate; not runtime activation
+        // Original reviewed reference-selection evidence (never client SQL).
+        // Fixed native adapter independently re-reads and compares it.
+        std::shared_ptr<IndividualProgressionExclusiveExpansion::ReferenceSelectionGuard const> referenceSelection{};
+        uint64_t referenceAuthorityRevision=0;
+        uint8_t referenceProgressionLimit=0;
     };
 
     inline bool Valid(Plan const& p)

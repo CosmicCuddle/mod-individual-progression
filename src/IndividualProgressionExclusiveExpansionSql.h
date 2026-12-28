@@ -115,6 +115,7 @@ namespace IndividualProgressionExclusiveExpansion
         uint64 revision;
         uint32 raw;
         std::optional<std::string> receipt;
+        bool operator==(ReferenceCandidate const&) const=default;
     };
     struct ReferenceSelectionGuard
     {
@@ -122,6 +123,7 @@ namespace IndividualProgressionExclusiveExpansion
         uint8 mode;
         uint64 preferenceRevision;
         std::vector<ReferenceCandidate> candidates;
+        bool operator==(ReferenceSelectionGuard const&) const=default;
     };
     inline std::string ReferenceRawStageSql()
     {
