@@ -34,6 +34,18 @@ namespace IndividualProgressionManagedPurchase
     {
         return StringFormat("NOT EXISTS (SELECT 1 FROM ip_alt_active_operation WHERE buyer_guid={})",o.guid);
     }
+    // Shared native owner scope is explicit and never inferred from
+    // fixture status or a module's successful payment callback. Check
+    // both unresolved payment forms and any outstanding SemiHC penalty.
+    inline std::string SharedGuard(Owner const& o,bool nativeShared)
+    {
+        if (!nativeShared) return {};
+        if (!Valid(o)) throw std::invalid_argument("invalid shared purchase owner");
+        return " AND "+W::ManagedCharacterAdmissionSql::ClearSharedChallengeHold(o.guid)+
+            StringFormat(" AND EXISTS (SELECT 1 FROM characters WHERE guid={} AND account={} AND deleteDate IS NULL)"
+                " AND NOT EXISTS (SELECT 1 FROM naxx_challenge_semi_pending WHERE guid={})"
+                " AND NOT EXISTS (SELECT 1 FROM naxx_challenge_semi_pending_item WHERE guid={})",o.guid,o.account,o.guid,o.guid);
+    }
     // Numeric fields and hexadecimal bytes only; no interpolation of
     // external text into SQL. A NULL database value is not an empty receipt.
     inline std::string Hex(std::string const& data)
@@ -198,7 +210,7 @@ namespace IndividualProgressionManagedPurchase
     // Absence is only a candidate. Advance the exact original lease revision
     // atomically with the cancellation record, excluding any late reservation.
     inline CharacterDatabaseTransaction CancelUnreserved(Owner const& o, std::uint64_t revision,
-        P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch)
+        P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch,bool nativeShared=false)
     {
         if (!Valid(o) || !revision || revision>std::numeric_limits<std::uint64_t>::max()-4 ||
             !q.sessionEpoch || q.buyerGuid!=o.guid || q.account!=o.account || !P::ExpectedAfter(q,before,epoch))
@@ -210,7 +222,7 @@ namespace IndividualProgressionManagedPurchase
             o.guid,o.account,q.sessionEpoch,ExactEpoch(o),revision));
         AssertInTransaction(tx,q.operationId,40,"ROW_COUNT()=1");
         AssertInTransaction(tx,q.operationId,41,OwnedActive(o,revision+1)+" AND "+ClearOperation(o)+
-            " AND "+NoReservation(q)+" AND "+SnapshotPredicate(before));
+            " AND "+NoReservation(q)+" AND "+SnapshotPredicate(before)+SharedGuard(o,nativeShared));
         auto raw=before.expansionRowPresent?StringFormat("UNHEX('{}')",Hex(before.expansionRaw)):std::string("NULL");
         tx->Append(StringFormat("INSERT INTO ip_alt_managed_cancel(operation_id,buyer_guid,account_id,"
             "lease_epoch,original_revision,cancelled_revision,claim_token,before_money,before_rewarded_mask,"
@@ -218,7 +230,7 @@ namespace IndividualProgressionManagedPurchase
             " VALUES ({},{},{},{},{},{},UNHEX('{}'),{},{},{},{},{})",
             q.operationId,o.guid,o.account,q.sessionEpoch,revision,revision+1,o.token,before.money,
             before.rewardedMarkers,before.purchasedMarkers,before.travelOperation,raw));
-        AssertInTransaction(tx,q.operationId,42,ExactCancelledReservation(o,revision,q,before));
+        AssertInTransaction(tx,q.operationId,42,ExactCancelledReservation(o,revision,q,before)+SharedGuard(o,nativeShared));
         return tx;
     }
 
@@ -226,8 +238,10 @@ namespace IndividualProgressionManagedPurchase
     // writers. This is a candidate builder, not the production eligibility owner.
     inline CharacterDatabaseTransaction Reserve(Owner const& o, std::uint64_t revision,
         P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch,
-        bool sharedAdmissionFixture=false)
+        bool sharedAdmissionFixture=false,bool nativeShared=false)
     {
+        if (sharedAdmissionFixture && nativeShared)
+            throw std::invalid_argument("fixture and native owner scope are distinct");
         if (!Valid(o) || !revision || revision > std::numeric_limits<std::uint64_t>::max()-4 ||
             !epoch || q.buyerGuid != o.guid || q.account != o.account ||
             !P::ExpectedAfter(q,before,epoch))
@@ -246,7 +260,7 @@ namespace IndividualProgressionManagedPurchase
             StringFormat(" AND NOT EXISTS (SELECT 1 FROM naxx_challenge_payment_attempt WHERE open_guid={})",o.guid) :
             std::string{};
         AssertInTransaction(tx,q.operationId,4,OwnedActive(o,revision+1) +
-            " AND " + ClearOperation(o) + sharedGuard + " AND " + SnapshotPredicate(before) +
+            " AND " + ClearOperation(o) + sharedGuard + SharedGuard(o,nativeShared) + " AND " + SnapshotPredicate(before) +
             StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_cancel WHERE operation_id={})",q.operationId));
 
         auto raw = before.expansionRowPresent ?
@@ -266,7 +280,7 @@ namespace IndividualProgressionManagedPurchase
             "account_id,lease_epoch,reserved_revision,claim_token) VALUES ({},{},{},{},{},UNHEX('{}'))",
             q.operationId,o.guid,o.account,q.sessionEpoch,revision+1,o.token));
         AssertInTransaction(tx,q.operationId,5,ReservationPredicate(q,before,epoch)+
-            " AND "+ExactReservationFence(o,revision+1,q));
+            " AND "+ExactReservationFence(o,revision+1,q)+SharedGuard(o,nativeShared));
         return tx;
     }
     inline bool ValidLeaseQuote(Owner const& o, std::uint64_t revision, P::Quote const& q)
@@ -314,7 +328,7 @@ namespace IndividualProgressionManagedPurchase
     // Never call through the historical keyed dispatcher as well; this
     // fixture uses the lease row itself as its single writer lock.
     inline CharacterDatabaseTransaction Apply(Owner const& o, std::uint64_t reservedRevision,
-        P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch)
+        P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch,bool nativeShared=false)
     {
         if (!ValidLeaseQuote(o,reservedRevision,q) || reservedRevision < 2 || !epoch || !P::ExpectedAfter(q,before,epoch))
             throw std::invalid_argument("invalid leased purchase");
@@ -322,9 +336,9 @@ namespace IndividualProgressionManagedPurchase
         AdvanceExact(tx,o,q,reservedRevision,6);
         AssertInTransaction(tx,q.operationId,7,
             OwnedActive(o,reservedRevision+1)+" AND "+ReservationPredicate(q,before,epoch)+
-            " AND "+ExactReservationFence(o,reservedRevision,q));
+            " AND "+ExactReservationFence(o,reservedRevision,q)+SharedGuard(o,nativeShared));
         BuildPurchase(q,before,epoch)(tx);
-        AssertInTransaction(tx,q.operationId,8,ExactNewProvenance(q));
+        AssertInTransaction(tx,q.operationId,8,ExactNewProvenance(q)+SharedGuard(o,nativeShared));
         tx->Append(StringFormat("INSERT INTO ip_alt_managed_effect(operation_id,buyer_guid,account_id,"
             "lease_epoch,reserved_revision,effect_revision,claim_token)"
             " VALUES ({},{},{},{},{},{},UNHEX('{}'))",
@@ -349,7 +363,7 @@ namespace IndividualProgressionManagedPurchase
     }
 
     inline CharacterDatabaseTransaction FenceRejected(Owner const& o, std::uint64_t reservedRevision,
-        P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch)
+        P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch,bool nativeShared=false)
     {
         if (!ValidLeaseQuote(o,reservedRevision,q) || reservedRevision<2 || !epoch || !P::ExpectedAfter(q,before,epoch))
             throw std::invalid_argument("invalid rejection fence");
@@ -357,13 +371,13 @@ namespace IndividualProgressionManagedPurchase
         AdvanceExact(tx,o,q,reservedRevision,30);
         AssertInTransaction(tx,q.operationId,31,
             OwnedActive(o,reservedRevision+1)+" AND "+ReservationPredicate(q,before,epoch)+
-            " AND "+ExactReservationFence(o,reservedRevision,q)+" AND "+SnapshotPredicate(before)+
+            " AND "+ExactReservationFence(o,reservedRevision,q)+" AND "+SnapshotPredicate(before)+SharedGuard(o,nativeShared)+
             StringFormat(" AND NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect WHERE operation_id={})"
                 " AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone WHERE operation_id={})",q.operationId,q.operationId));
         tx->Append(StringFormat("INSERT INTO ip_alt_resolution(operation_id,buyer_guid,outcome,"
             "write_sequence,write_fence,write_token) VALUES ({},{},2,{},{},UNHEX('{}'))",
             q.operationId,o.guid,reservedRevision+1,q.sessionEpoch,o.token));
-        AssertInTransaction(tx,q.operationId,32,ExactFencedRejection(o,reservedRevision,q,before));
+        AssertInTransaction(tx,q.operationId,32,ExactFencedRejection(o,reservedRevision,q,before)+SharedGuard(o,nativeShared));
         return tx;
     }
 
@@ -372,7 +386,7 @@ namespace IndividualProgressionManagedPurchase
     // the current lease and immutable rejection before deleting exact slot.
     // No additional revision change: the rejection was already fenced.
     inline CharacterDatabaseTransaction ReleaseRejected(Owner const& o, std::uint64_t reservedRevision,
-        P::Quote const& q, P::Snapshot const& before, bool ownerReconciled)
+        P::Quote const& q, P::Snapshot const& before, bool ownerReconciled,bool nativeShared=false)
     {
         if (!ValidLeaseQuote(o,reservedRevision,q) || reservedRevision<2 || !ownerReconciled)
             throw std::invalid_argument("incomplete rejection recovery");
@@ -381,17 +395,17 @@ namespace IndividualProgressionManagedPurchase
             " WHERE guid={} AND account_id={}"
             " AND epoch={} AND epoch=({}) AND revision={}",
             o.guid,o.account,q.sessionEpoch,ExactEpoch(o),reservedRevision+1));
-        AssertInTransaction(tx,q.operationId,33,ExactFencedRejection(o,reservedRevision,q,before));
+        AssertInTransaction(tx,q.operationId,33,ExactFencedRejection(o,reservedRevision,q,before)+SharedGuard(o,nativeShared));
         tx->Append(StringFormat("DELETE FROM ip_alt_active_operation WHERE buyer_guid={} AND operation_id={}",o.guid,q.operationId));
         AssertInTransaction(tx,q.operationId,34,"ROW_COUNT()=1");
-        AssertInTransaction(tx,q.operationId,35,ClearOperation(o));
+        AssertInTransaction(tx,q.operationId,35,ClearOperation(o)+SharedGuard(o,nativeShared));
         return tx;
     }
 
     // Commit settlement only after exact owner reconciliation. A rejected
     // purchase must use the separate positive rejection fence and release.
     inline CharacterDatabaseTransaction SettleCommitted(Owner const& o,uint64_t reservedRevision,
-        P::Quote const& q,P::Snapshot const& before,uint32_t epoch,bool ownerReconciled)
+        P::Quote const& q,P::Snapshot const& before,uint32_t epoch,bool ownerReconciled,bool nativeShared=false)
     {
         auto after=P::ExpectedAfter(q,before,epoch);
         if (!after || !ownerReconciled || !ValidLeaseQuote(o,reservedRevision,q) || reservedRevision<2)
@@ -400,12 +414,12 @@ namespace IndividualProgressionManagedPurchase
         AdvanceExact(tx,o,q,reservedRevision+1,20);
         AssertInTransaction(tx,q.operationId,21,ReservationPredicate(q,before,epoch)+" AND "+
             OwnedActive(o,reservedRevision+2)+" AND "+ExactReservationFence(o,reservedRevision,q)+" AND "+
-            ExactEffect(o,q,reservedRevision)+" AND "+ExactNewProvenance(q)+" AND "+SnapshotPredicate(*after));
+            ExactEffect(o,q,reservedRevision)+" AND "+ExactNewProvenance(q)+" AND "+SnapshotPredicate(*after)+SharedGuard(o,nativeShared));
         tx->Append(StringFormat("INSERT INTO ip_alt_resolution(operation_id,buyer_guid,outcome,write_sequence,write_fence,write_token)"
             " VALUES ({},{},1,{},{},UNHEX('{}'))",q.operationId,o.guid,reservedRevision+1,q.sessionEpoch,o.token));
         tx->Append(StringFormat("DELETE FROM ip_alt_active_operation WHERE buyer_guid={} AND operation_id={}",o.guid,q.operationId));
         AssertInTransaction(tx,q.operationId,22,"ROW_COUNT()=1");
-        AssertInTransaction(tx,q.operationId,23,ClearOperation(o));
+        AssertInTransaction(tx,q.operationId,23,ClearOperation(o)+SharedGuard(o,nativeShared));
         return tx;
     }
 
@@ -418,6 +432,7 @@ namespace IndividualProgressionManagedPurchase
         P::Quote quote;
         P::Snapshot before;
         uint32_t purchaseEpoch;
+        bool nativeSharedOwner=false; // isolated typed candidate; not runtime activation
     };
 
     inline bool Valid(Plan const& p)
@@ -436,28 +451,28 @@ namespace IndividualProgressionManagedPurchase
     }
     inline CharacterDatabaseTransaction Reserve(Plan const& p)
     {
-        Require(p); return Detail::Reserve(p.fence.key,p.fence.revision,p.quote,p.before,p.purchaseEpoch);
+        Require(p); return Detail::Reserve(p.fence.key,p.fence.revision,p.quote,p.before,p.purchaseEpoch,false,p.nativeSharedOwner);
     }
     inline CharacterDatabaseTransaction Apply(Plan const& p)
     {
-        Require(p); return Detail::Apply(p.fence.key,p.fence.revision+1,p.quote,p.before,p.purchaseEpoch);
+        Require(p); return Detail::Apply(p.fence.key,p.fence.revision+1,p.quote,p.before,p.purchaseEpoch,p.nativeSharedOwner);
     }
     inline CharacterDatabaseTransaction CancelUnreserved(Plan const& p)
     {
-        Require(p); return Detail::CancelUnreserved(p.fence.key,p.fence.revision,p.quote,p.before,p.purchaseEpoch);
+        Require(p); return Detail::CancelUnreserved(p.fence.key,p.fence.revision,p.quote,p.before,p.purchaseEpoch,p.nativeSharedOwner);
     }
     inline CharacterDatabaseTransaction FenceRejected(Plan const& p)
     {
-        Require(p); return Detail::FenceRejected(p.fence.key,p.fence.revision+1,p.quote,p.before,p.purchaseEpoch);
+        Require(p); return Detail::FenceRejected(p.fence.key,p.fence.revision+1,p.quote,p.before,p.purchaseEpoch,p.nativeSharedOwner);
     }
     inline CharacterDatabaseTransaction Settle(Plan const& p,P::Outcome outcome,bool ownerReconciled)
     {
         Require(p);
         if (!ownerReconciled) throw std::invalid_argument("owner reconciliation required");
         if (outcome==P::Outcome::VerifiedCommit)
-            return Detail::SettleCommitted(p.fence.key,p.fence.revision+1,p.quote,p.before,p.purchaseEpoch,true);
+            return Detail::SettleCommitted(p.fence.key,p.fence.revision+1,p.quote,p.before,p.purchaseEpoch,true,p.nativeSharedOwner);
         if (outcome==P::Outcome::VerifiedNoEffect)
-            return Detail::ReleaseRejected(p.fence.key,p.fence.revision+1,p.quote,p.before,true);
+            return Detail::ReleaseRejected(p.fence.key,p.fence.revision+1,p.quote,p.before,true,p.nativeSharedOwner);
         throw std::invalid_argument("unknown settlement");
     }
 
@@ -466,6 +481,7 @@ namespace IndividualProgressionManagedPurchase
     inline CharacterDatabaseTransaction ReserveSharedAdmissionFixture(Plan const& p)
     {
         Require(p);
+        if (p.nativeSharedOwner) throw std::invalid_argument("native plan is not a shared admission fixture");
         return Detail::Reserve(p.fence.key,p.fence.revision,p.quote,p.before,p.purchaseEpoch,true);
     }
 
@@ -474,7 +490,7 @@ namespace IndividualProgressionManagedPurchase
         Require(p);
         return Detail::OwnedActive(p.fence.key,p.fence.revision+1)+" AND "+
             Detail::ExactReservationFence(p.fence.key,p.fence.revision+1,p.quote)+" AND "+
-            Detail::ReservationPredicate(p.quote,p.before,p.purchaseEpoch)+" AND "+Detail::SnapshotPredicate(p.before);
+            Detail::ReservationPredicate(p.quote,p.before,p.purchaseEpoch)+" AND "+Detail::SnapshotPredicate(p.before)+Detail::SharedGuard(p.fence.key,p.nativeSharedOwner);
     }
     inline std::string Committed(Plan const& p)
     {
@@ -484,15 +500,15 @@ namespace IndividualProgressionManagedPurchase
             Detail::ExactReservationFence(p.fence.key,p.fence.revision+1,p.quote)+" AND "+
             Detail::ReservationPredicate(p.quote,p.before,p.purchaseEpoch)+" AND "+
             Detail::ExactEffect(p.fence.key,p.quote,p.fence.revision+1)+" AND "+
-            Detail::ExactNewProvenance(p.quote)+" AND "+Detail::SnapshotPredicate(*after);
+            Detail::ExactNewProvenance(p.quote)+" AND "+Detail::SnapshotPredicate(*after)+Detail::SharedGuard(p.fence.key,p.nativeSharedOwner);
     }
     inline std::string Rejected(Plan const& p)
     {
-        Require(p); return Detail::ExactFencedRejection(p.fence.key,p.fence.revision+1,p.quote,p.before);
+        Require(p); return Detail::ExactFencedRejection(p.fence.key,p.fence.revision+1,p.quote,p.before)+Detail::SharedGuard(p.fence.key,p.nativeSharedOwner);
     }
     inline std::string Cancelled(Plan const& p)
     {
-        Require(p); return Detail::ExactCancelledReservation(p.fence.key,p.fence.revision,p.quote,p.before);
+        Require(p); return Detail::ExactCancelledReservation(p.fence.key,p.fence.revision,p.quote,p.before)+Detail::SharedGuard(p.fence.key,p.nativeSharedOwner);
     }
     inline std::string Settled(Plan const& p,P::Outcome outcome)
     {
@@ -508,7 +524,7 @@ namespace IndividualProgressionManagedPurchase
             (committed?Detail::ExactEffect(o,q,p.fence.revision+1)+" AND "+Detail::ExactNewProvenance(q):
                 StringFormat("NOT EXISTS (SELECT 1 FROM ip_alt_managed_effect WHERE operation_id={}) AND NOT EXISTS (SELECT 1 FROM ip_alt_purchased_milestone WHERE operation_id={})",q.operationId,q.operationId))+
             " AND "+StringFormat("EXISTS (SELECT 1 FROM ip_alt_resolution WHERE operation_id={} AND buyer_guid={} AND outcome={} AND write_sequence={} AND write_fence={} AND write_token=UNHEX('{}'))",
-                q.operationId,o.guid,committed?1:2,p.fence.revision+2,q.sessionEpoch,o.token);
+                q.operationId,o.guid,committed?1:2,p.fence.revision+2,q.sessionEpoch,o.token)+Detail::SharedGuard(o,p.nativeSharedOwner);
     }
     // Bind immutable values, not a Player or WorldSession pointer. Core
     // retains this plan across world ticks; eligibility and owner-state
