@@ -796,6 +796,10 @@ private:
     std::optional<ControlledReferenceOffer> ReadControlledReferenceOffer(Player* player,
         IndividualProgressionAltPurchase::Service service,bool queued);
     friend class WorldSession;
+    // Local cache only. A durable travel receipt is published only by
+    // the original owner after positive settlement, not by this reader.
+    bool MatchesManagedTravelCache(Player const* player,uint64 operation);
+    bool PublishManagedTravelCache(Player const* player,uint64 operation);
     bool RevalidateManagedReferencePurchase(Player* player,IndividualProgressionManagedPurchase::Plan const& plan);
     // Same quote algorithm for either exact owner-fenced snapshot.
     std::optional<ControlledReferenceOffer> ReadReferenceOfferFromSnapshot(Player* player,

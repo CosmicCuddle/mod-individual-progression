@@ -107,11 +107,11 @@ namespace IndividualProgressionAltPurchase
     // Final delivery must observe the already reconciled live state. Never
     // repair a mismatch, repeat the debit or award another stage here.
     inline bool MatchesExpansionDelivery(PreparedExpansion const& plan,
-        Outcome outcome, LiveExpansionPreimage const& live)
+        Outcome outcome, LiveExpansionPreimage const& live,bool nativeReference=false)
     {
         auto expected=ExpectedAfter(plan.quote,plan.before,plan.purchaseEpoch);
         if (!expected || !SameSnapshot(*expected,plan.after) ||
-            (plan.quote.service!=Service::Tbc && plan.quote.service!=Service::Wrath) ||
+            (!nativeReference && plan.quote.service!=Service::Tbc && plan.quote.service!=Service::Wrath) ||
             (outcome!=Outcome::VerifiedCommit && outcome!=Outcome::VerifiedNoEffect))
             return false;
         auto const& image=outcome==Outcome::VerifiedCommit?plan.after:plan.before;
@@ -143,11 +143,11 @@ namespace IndividualProgressionAltPurchase
     // no-effect settlement (+2), not absence of an effect journal alone.
     inline bool CanPrepareReconciliation(PreparedExpansion const& plan,
         ExpansionSettlement const& evidence, Snapshot const& observed,
-        LiveExpansionPreimage const& live)
+        LiveExpansionPreimage const& live,bool nativeReference=false)
     {
         auto const expected = ExpectedAfter(plan.quote,plan.before,plan.purchaseEpoch);
         if (!expected || !SameSnapshot(*expected,plan.after) ||
-            (plan.quote.service != Service::Tbc && plan.quote.service != Service::Wrath) ||
+            (!nativeReference && plan.quote.service != Service::Tbc && plan.quote.service != Service::Wrath) ||
             evidence.operationId != plan.quote.operationId ||
             evidence.guid != plan.quote.buyerGuid ||
             evidence.account != plan.quote.account ||

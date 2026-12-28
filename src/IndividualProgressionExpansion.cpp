@@ -1576,6 +1576,27 @@ bool WorldSession::MatchesManagedIpPurchaseContext(M::Plan const& plan,
         MatchesManagedCharacterAttachment(*owner,plan.fence,player);
 }
 
+bool IndividualProgression::MatchesManagedTravelCache(Player const* player,uint64 operation)
+{
+    if (!player || !player->GetSession()) return false;
+    std::shared_lock<std::shared_mutex> lock(_altTravelLoginLock);
+    auto it=_altTravelLoginReceipts.find(player->GetGUID().GetCounter());
+    if (!operation) return it==_altTravelLoginReceipts.end();
+    return it!=_altTravelLoginReceipts.end() && it->second.incarnation==player &&
+        it->second.account==player->GetSession()->GetAccountId() && it->second.operation==operation;
+}
+
+bool IndividualProgression::PublishManagedTravelCache(Player const* player,uint64 operation)
+{
+    if (!player || !player->GetSession() || !operation) return false;
+    std::unique_lock<std::shared_mutex> lock(_altTravelLoginLock);
+    auto const guid=player->GetGUID().GetCounter();
+    auto const account=player->GetSession()->GetAccountId();
+    // Never replace another incarnation or a previously owned entitlement.
+    auto [it,inserted]=_altTravelLoginReceipts.try_emplace(guid,AltTravelLoginReceipt{player,account,operation});
+    return inserted || (it->second.incarnation==player && it->second.account==account && it->second.operation==operation);
+}
+
 bool WorldSession::BeginManagedIpExpansionPurchase(M::Plan const& plan)
 {
     auto* owner=sWorldSessionMgr->GetManagedCharacterCoordinator();
@@ -1584,12 +1605,22 @@ bool WorldSession::BeginManagedIpExpansionPurchase(M::Plan const& plan)
         _pendingChallengeHardcoreDeath || _pendingChallengeRewardBatch || _pendingChallengeSemiPenalty ||
         _challengeRewardCreationActive || _heldChallengeRewardCreation || _heldChallengeRewardCreationItem ||
         _pendingChallengeRewardMail || _pendingChallengeRewardItem || _completedChallengeRewardMail ||
-        HasControlledRelogSavePending() || !ValidNativeExpansionPlan(plan) ||
-        NativeReferenceService(plan.quote.service)) return false; // reference reconciliation not connected yet
+        HasControlledRelogSavePending() || !ValidNativeExpansionPlan(plan)) return false;
     _managedIpPurchaseActive=true;
     struct Reset { bool& active; ~Reset(){active=false;} } reset{_managedIpPurchaseActive};
     if (!MatchesManagedIpPurchaseContext(plan,ManagedIpPurchasePhase::Reserve,false) ||
-        !MatchesNativeExpansionPlayer(player,plan.before)) return false;
+        !MatchesNativeExpansionPlayer(player,plan.before) ||
+        !sIndividualProgression->MatchesManagedTravelCache(player,plan.before.travelOperation)) return false;
+    // Reject an active/dirty hidden marker before reserving any payment.
+    // Only the exact durable purchased rows may later be hydrated.
+    if (X::Vanilla(plan.quote.service))
+        for (uint32 stage=plan.quote.start+1;stage<=plan.quote.target;++stage)
+        {
+            uint32 const quest=66000+stage;
+            if (player->m_QuestStatus.count(quest) || player->m_QuestStatusSave.count(quest) ||
+                player->m_RewardedQuests.count(quest) || player->m_RewardedQuestsSave.count(quest))
+                return false;
+        }
     // Reuse the existing fresh owner eligibility and exact durable
     // snapshot; caller-provided price/preimage alone grants no authority.
     auto durable=sIndividualProgression->ReadManagedExpansionPurchaseSnapshot(player,*owner,plan.fence,true);
@@ -1669,6 +1700,54 @@ bool WorldSession::ReconcileManagedIpExpansionPurchase(M::Plan const& plan)
             P::ExpansionSettlement evidence{plan.quote.operationId,plan.fence.key.guid,plan.fence.key.account,
                 plan.fence.epoch,plan.fence.revision,plan.fence.revision+2,
                 commit?P::Outcome::VerifiedCommit:P::Outcome::VerifiedNoEffect,true,true,true};
+            if (NativeReferenceService(plan.quote.service))
+            {
+                auto const& observed=commit?prepared.after:prepared.before;
+                auto live=sIndividualProgression->CaptureExpansionPurchasePreimage(player);
+                if (!live || !P::CanPrepareReconciliation(prepared,evidence,observed,*live,true) ||
+                    !sIndividualProgression->MatchesManagedTravelCache(player,plan.before.travelOperation))
+                    return false;
+                // The database effect is already positively verified.
+                // Refuse active, dirty, missing or replacement marker
+                // state rather than overwriting a separate quest writer.
+                if (X::Vanilla(plan.quote.service))
+                    for (uint32 stage=plan.quote.start+1;stage<=plan.quote.target;++stage)
+                    {
+                        uint32 const quest=66000+stage;
+                        if (!sObjectMgr->GetQuestTemplate(quest) || player->GetQuestStatus(quest)!=QUEST_STATUS_NONE ||
+                            player->m_QuestStatus.count(quest) || player->m_QuestStatusSave.count(quest) ||
+                            player->m_RewardedQuests.count(quest) || player->m_RewardedQuestsSave.count(quest))
+                            return false;
+                    }
+                if (!sameLocal() || !leases.ClaimPurchaseReconciliation(
+                    {evidence.guid,evidence.account,evidence.sessionEpoch},evidence.originalRevision,evidence.operationId))
+                    return false;
+                if (commit)
+                {
+                    if (X::Vanilla(plan.quote.service))
+                        for (uint32 stage=plan.quote.start+1;stage<=plan.quote.target;++stage)
+                        {
+                            // Hydrate precisely the already-persisted paid
+                            // marker. Do not run RewardQuest, create natural
+                            // origin evidence, or enqueue another SQL write.
+                            if (!player->m_RewardedQuests.insert(66000+stage).second) return false;
+                        }
+                    player->SetMoney(observed.money);
+                }
+                // Travel becomes visible only after durable settlement.
+                // Reconciliation changes the verified gold image once.
+                if (!sameLocal() || !MatchesNativeExpansionPlayer(player,observed) ||
+                    !sIndividualProgression->MatchesManagedTravelCache(player,plan.before.travelOperation)) return false;
+                if (X::Vanilla(plan.quote.service))
+                    for (uint32 stage=plan.quote.start+1;stage<=plan.quote.target;++stage)
+                    {
+                        auto quest=66000+stage;
+                        if (player->m_QuestStatus.count(quest) || player->m_QuestStatusSave.count(quest) ||
+                            player->m_RewardedQuestsSave.count(quest)) return false;
+                    }
+                return leases.CompletePurchaseReconciliation(
+                    {evidence.guid,evidence.account,evidence.sessionEpoch},evidence.originalRevision,evidence.operationId,verified);
+            }
             auto result=sIndividualProgression->ApplyVerifiedExpansionResult(player,leases,prepared,evidence,
                 commit?prepared.after:prepared.before);
             return sameLocal() && result==(commit?IndividualProgression::ExpansionReconcileResult::Applied:
@@ -1709,13 +1788,24 @@ WorldSession::ManagedIpPurchaseResult WorldSession::FinishManagedIpExpansionPurc
     { owner->BlockNativePurchase(plan.fence,session,plan.quote.operationId); return Result::Held; }
     if (state==State::PurchaseNativeSettledHeld)
     {
+        // The coordinator has now positively acknowledged and proved
+        // settlement. Publish the viewer-only receipt while the original
+        // owner is still held. No visibility hooks or taxi-mask changes.
+        if (commit && plan.quote.service==P::Service::Travel)
+        {
+            if (!sIndividualProgression->PublishManagedTravelCache(player,expected.travelOperation))
+            { owner->BlockNativePurchase(plan.fence,session,plan.quote.operationId); return Result::Held; }
+        }
+        if (!sIndividualProgression->MatchesManagedTravelCache(player,expected.travelOperation))
+        { owner->BlockNativePurchase(plan.fence,session,plan.quote.operationId); return Result::Held; }
         auto stamp=CharacterDatabase.TryObserveRepairReleasePoolIdle();
         if (!stamp) return Result::Pending;
         return owner->BeginNativePurchaseRelease(plan.fence,session,plan.quote.operationId,*stamp)?
             Result::Pending:Result::Held;
     }
     auto stamp=owner->ReadNativePurchaseReleaseStamp(plan.fence,session,plan.quote.operationId);
-    if (!stamp) return Result::Held;
+    if (!stamp || !sIndividualProgression->MatchesManagedTravelCache(player,expected.travelOperation))
+    { owner->BlockNativePurchase(plan.fence,session,plan.quote.operationId); return Result::Held; }
     bool changed=false;
     auto gate=CharacterDatabase.TryAcquireRepairReleasePoolGate(*stamp,changed);
     if (!gate.owns_lock())
@@ -1727,7 +1817,8 @@ WorldSession::ManagedIpPurchaseResult WorldSession::FinishManagedIpExpansionPurc
     // markers, receipt and original attachment are still required.
     if (_pendingManagedIpPurchase!=retained ||
         !MatchesManagedCharacterAttachment(*owner,plan.fence,player) ||
-        !MatchesNativeExpansionPlayer(player,expected))
+        !MatchesNativeExpansionPlayer(player,expected) ||
+        !sIndividualProgression->MatchesManagedTravelCache(player,expected.travelOperation))
     { owner->BlockNativePurchase(plan.fence,session,plan.quote.operationId); return Result::Held; }
     auto result=owner->CompleteNativePurchaseRelease(plan.fence,session,plan.quote.operationId);
     if (!result || *result!=outcome) return Result::Held;
@@ -1739,7 +1830,7 @@ WorldSession::ManagedIpPurchaseResult WorldSession::FinishManagedIpExpansionPurc
 bool IndividualProgression::MatchesManagedExpansionDelivery(Player* player,P::PreparedExpansion const& plan,P::Outcome outcome)
 {
     auto live=CaptureExpansionPurchasePreimage(player);
-    return live && P::MatchesExpansionDelivery(plan,outcome,*live);
+    return live && P::MatchesExpansionDelivery(plan,outcome,*live,true);
 }
 
 std::optional<P::Snapshot> IndividualProgression::ReadManagedExpansionPurchaseSnapshot(
