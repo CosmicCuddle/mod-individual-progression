@@ -916,7 +916,6 @@ IndividualProgression::ReadControlledReferenceOffer(Player* player,
 {
 #if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2
     namespace P=IndividualProgressionAltPurchase;
-    namespace T=IndividualProgressionAltTariff;
     bool const travel=service==P::Service::Travel;
     if (!travel && service!=P::Service::NextTier && service!=P::Service::Complete) return std::nullopt;
 #if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
@@ -935,6 +934,44 @@ IndividualProgression::ReadControlledReferenceOffer(Player* player,
 #endif
     auto before=ReadControlledPurchaseSnapshot(player,queued);
     if (!before) return std::nullopt;
+    auto result=ReadReferenceOfferFromSnapshot(player,service,*before);
+    if (!result) return std::nullopt;
+#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
+    if (!queued)
+    {
+        if (progressionLimit!=shownLimit || disableDefaultProgression!=shownDefault ||
+            sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false)!=shownCap ||
+            !display->Current([](std::string const& sql){return CharacterDatabase.Query(sql);},
+                result->before.guid,result->before.account,false)) return std::nullopt;
+        result->displayedEvidence=std::move(display);
+        result->displayedLimit=shownLimit;
+        result->displayedDefaultDisabled=shownDefault;
+        result->displayedPersonalCap=shownCap;
+    }
+#endif
+    return result;
+#else
+    (void)player; (void)service; (void)queued;
+    return std::nullopt;
+#endif
+}
+
+std::optional<IndividualProgression::ControlledReferenceOffer>
+IndividualProgression::ReadReferenceOfferFromSnapshot(Player* player,
+    IndividualProgressionAltPurchase::Service service,IndividualProgressionAltPurchase::Snapshot const& snapshot)
+{
+#if defined(COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION) && defined(COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION) && COSMIC_CONTROLLED_RELOG_SAVE_API_VERSION >= 2
+    namespace P=IndividualProgressionAltPurchase;
+    namespace T=IndividualProgressionAltTariff;
+    bool const travel=service==P::Service::Travel;
+    if ((!travel && service!=P::Service::NextTier && service!=P::Service::Complete) ||
+        !player || !player->GetSession() || !enabled || !IsPaidExpansionActive() || !PaidExpansionStoreSaving() ||
+        !sConfigMgr->GetOption<bool>("CharacterServices.Enable",false) ||
+        !sConfigMgr->GetOption<bool>("CharacterServices.AltProgression.Enable",false))
+        return std::nullopt;
+    auto live=CaptureExpansionPurchasePreimage(player);
+    if (!live || !P::MatchesExpansionPreimage(snapshot,*live)) return std::nullopt;
+    auto before=std::optional<P::Snapshot>(snapshot);
     auto preference=CharacterDatabase.Query(
         "SELECT mode,reference_guid,revision FROM ip_alt_reference WHERE buyer_guid={}",before->guid);
     // The current durable purchase contract requires a persisted positive
@@ -980,22 +1017,9 @@ IndividualProgression::ReadControlledReferenceOffer(Player* player,
     if (!current || !P::MatchesExpansionPreimage(*before,*current)) return std::nullopt;
     ControlledReferenceOffer result{service,*tariff,ceiling,reference->guid,revision,
         reference->authorizationRevision,std::move(*before)};
-#if defined(COSMIC_ALT_PROGRESSION_FORWARD_CONFIRMATION_TEST)
-    if (!queued)
-    {
-        if (progressionLimit!=shownLimit || disableDefaultProgression!=shownDefault ||
-            sConfigMgr->GetOption<bool>("IndividualProgression.PersonalXPAwardCap.Enable",false)!=shownCap ||
-            !display->Current([](std::string const& sql){return CharacterDatabase.Query(sql);},
-                result.before.guid,result.before.account,false)) return std::nullopt;
-        result.displayedEvidence=std::move(display);
-        result.displayedLimit=shownLimit;
-        result.displayedDefaultDisabled=shownDefault;
-        result.displayedPersonalCap=shownCap;
-    }
-#endif
     return result;
 #else
-    (void)player; (void)service; (void)queued;
+    (void)player; (void)service; (void)snapshot;
     return std::nullopt;
 #endif
 }
@@ -1716,6 +1740,24 @@ std::optional<P::Snapshot> IndividualProgression::ReadManagedExpansionPurchaseSn
         !player->GetSession()->MatchesManagedCharacterAttachment(coordinator,fence,player) ||
         !coordinator.MatchesAttachedFence(fence)) return std::nullopt;
     return snapshot;
+}
+
+std::optional<IndividualProgression::ControlledReferenceOffer> IndividualProgression::ReadManagedReferenceOffer(
+    Player* player,W::ManagedCharacterCoordinator& coordinator,W::DurableCharacterFence const& fence,P::Service service)
+{
+#ifdef COSMIC_MANAGED_IP_EXPANSION_PURCHASE_API_VERSION
+    // Only the exact managed owner may obtain the new candidate quote.
+    // Coverage is independently required again by the native debit path.
+    auto before=ReadManagedExpansionPurchaseSnapshot(player,coordinator,fence,true);
+    if (!before) return std::nullopt;
+    auto offer=ReadReferenceOfferFromSnapshot(player,service,*before);
+    if (!offer || !player->GetSession()->MatchesManagedCharacterAttachment(coordinator,fence,player) ||
+        !coordinator.MatchesAttachedFence(fence)) return std::nullopt;
+    return offer;
+#else
+    (void)player; (void)coordinator; (void)fence; (void)service;
+    return std::nullopt;
+#endif
 }
 
 std::optional<P::PreparedExpansion> IndividualProgression::BeginManagedExpansionPurchase(

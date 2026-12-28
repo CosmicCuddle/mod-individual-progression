@@ -644,6 +644,12 @@ public:
     };
     using ControlledVanillaOffer=ControlledReferenceOffer;
     using ControlledTravelOffer=ControlledReferenceOffer;
+#ifdef COSMIC_IP_MANAGED_EXPANSION_BRIDGE_VERSION
+    std::optional<ControlledReferenceOffer> ReadManagedReferenceOffer(Player* player,
+        Acore::CharacterWriteOrdering::ManagedCharacterCoordinator& coordinator,
+        Acore::CharacterWriteOrdering::DurableCharacterFence const& fence,
+        IndividualProgressionAltPurchase::Service service);
+#endif
     std::optional<ControlledTravelOffer> ReadControlledTravelOffer(Player* player);
     bool QueueControlledTravelPurchase(Player* player,ControlledTravelOffer const& shown,
         IndividualProgressionAltPurchase::Quote const& quote,uint32 purchaseEpoch,
@@ -783,6 +789,9 @@ private:
     std::optional<IndividualProgressionAltPurchase::Snapshot> ReadControlledPurchaseSnapshot(Player* player,bool queued);
     std::optional<ControlledReferenceOffer> ReadControlledReferenceOffer(Player* player,
         IndividualProgressionAltPurchase::Service service,bool queued);
+    // Same quote algorithm for either exact owner-fenced snapshot.
+    std::optional<ControlledReferenceOffer> ReadReferenceOfferFromSnapshot(Player* player,
+        IndividualProgressionAltPurchase::Service service,IndividualProgressionAltPurchase::Snapshot const& snapshot);
     bool HasUsefulAltFlightMaster(Player* player);
     bool QueueControlledReferencePurchase(Player* player,ControlledReferenceOffer const& shown,
         IndividualProgressionAltPurchase::Quote const& quote,uint32 purchaseEpoch,bool exclusiveWritersVerified);
