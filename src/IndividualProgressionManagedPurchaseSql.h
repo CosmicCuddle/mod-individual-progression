@@ -243,8 +243,8 @@ namespace IndividualProgressionManagedPurchase
         P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch,
         bool sharedAdmissionFixture=false,bool nativeShared=false,std::string const& nativeDebitGuard={})
     {
-        if (!nativeShared && !nativeDebitGuard.empty())
-            throw std::invalid_argument("native debit guard on legacy purchase");
+        if (nativeShared==nativeDebitGuard.empty())
+            throw std::invalid_argument("native purchase requires exact debit guard");
         if (sharedAdmissionFixture && nativeShared)
             throw std::invalid_argument("fixture and native owner scope are distinct");
         if (!Valid(o) || !revision || revision > std::numeric_limits<std::uint64_t>::max()-4 ||
@@ -336,8 +336,8 @@ namespace IndividualProgressionManagedPurchase
         P::Quote const& q, P::Snapshot const& before, std::uint32_t epoch,bool nativeShared=false,
         std::string const& nativeDebitGuard={})
     {
-        if (!nativeShared && !nativeDebitGuard.empty())
-            throw std::invalid_argument("native debit guard on legacy purchase");
+        if (nativeShared==nativeDebitGuard.empty())
+            throw std::invalid_argument("native purchase requires exact debit guard");
         if (!ValidLeaseQuote(o,reservedRevision,q) || reservedRevision < 2 || !epoch || !P::ExpectedAfter(q,before,epoch))
             throw std::invalid_argument("invalid leased purchase");
         auto tx = CharacterDatabase.BeginTransaction();

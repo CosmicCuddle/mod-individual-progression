@@ -38,6 +38,7 @@ namespace Acore::CharacterWriteOrdering
 #include <memory>
 
 namespace IndividualProgressionForwardOffer { class Display; }
+namespace IndividualProgressionManagedPurchase { struct Plan; }
 #include <mutex>
 #include <regex>
 #include <shared_mutex>
@@ -649,6 +650,11 @@ public:
         Acore::CharacterWriteOrdering::ManagedCharacterCoordinator& coordinator,
         Acore::CharacterWriteOrdering::DurableCharacterFence const& fence,
         IndividualProgressionAltPurchase::Service service);
+    // Preparation only: consumed server offer and exact managed fence.
+    std::shared_ptr<IndividualProgressionManagedPurchase::Plan const> PrepareManagedReferencePurchase(
+        Player* player,Acore::CharacterWriteOrdering::ManagedCharacterCoordinator& coordinator,
+        Acore::CharacterWriteOrdering::DurableCharacterFence const& fence,ControlledReferenceOffer const& shown,
+        IndividualProgressionAltPurchase::Quote const& quote,uint32 purchaseEpoch);
 #endif
     std::optional<ControlledTravelOffer> ReadControlledTravelOffer(Player* player);
     bool QueueControlledTravelPurchase(Player* player,ControlledTravelOffer const& shown,
@@ -789,6 +795,8 @@ private:
     std::optional<IndividualProgressionAltPurchase::Snapshot> ReadControlledPurchaseSnapshot(Player* player,bool queued);
     std::optional<ControlledReferenceOffer> ReadControlledReferenceOffer(Player* player,
         IndividualProgressionAltPurchase::Service service,bool queued);
+    friend class WorldSession;
+    bool RevalidateManagedReferencePurchase(Player* player,IndividualProgressionManagedPurchase::Plan const& plan);
     // Same quote algorithm for either exact owner-fenced snapshot.
     std::optional<ControlledReferenceOffer> ReadReferenceOfferFromSnapshot(Player* player,
         IndividualProgressionAltPurchase::Service service,IndividualProgressionAltPurchase::Snapshot const& snapshot);

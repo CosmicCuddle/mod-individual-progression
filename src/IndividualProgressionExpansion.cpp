@@ -1493,11 +1493,39 @@ namespace
 #ifdef COSMIC_MANAGED_IP_EXPANSION_PURCHASE_API_VERSION
 namespace
 {
+    namespace X=IndividualProgressionExclusiveExpansion;
+    bool NativeReferenceService(P::Service service)
+    { return X::Vanilla(service) || service==P::Service::Travel; }
+
     bool ValidNativeExpansionPlan(M::Plan const& plan)
     {
-        return plan.nativeSharedOwner && M::Valid(plan) && plan.before.expansionRowPresent &&
-            plan.quote.policyVersion==P::ControlledRelogPolicyRevision && !plan.quote.ceiling &&
-            (plan.quote.service==P::Service::Tbc || plan.quote.service==P::Service::Wrath);
+        if (!plan.nativeSharedOwner || !M::Valid(plan) || !plan.before.expansionRowPresent ||
+            plan.quote.policyVersion!=P::ControlledRelogPolicyRevision) return false;
+        auto after=P::ExpectedAfter(plan.quote,plan.before,plan.purchaseEpoch);
+        if (!after || !X::Valid({plan.quote,plan.before,*after,plan.purchaseEpoch})) return false;
+        if (NativeReferenceService(plan.quote.service))
+            return plan.referenceSelection && plan.referenceAuthorityRevision && plan.referenceProgressionLimit<=18;
+        return !plan.referenceSelection && !plan.referenceAuthorityRevision && !plan.referenceProgressionLimit;
+    }
+
+    // Fixed native builders derive debit guards only from the typed plan
+    // and established authorization policy. No arbitrary module SQL.
+    // Reference changes after debit never undo a settled purchase.
+    W::ManagedCharacterCoordinator::PurchaseSql NativeCoordinatorSql(M::Plan const& plan)
+    {
+        if (!ValidNativeExpansionPlan(plan)) throw std::invalid_argument("invalid native IP plan");
+        P::PreparedExpansion prepared{plan.quote,plan.before,*P::ExpectedAfter(plan.quote,plan.before,plan.purchaseEpoch),plan.purchaseEpoch};
+        auto reference=X::ReferenceAtConfirmation(prepared)+
+            X::ExactReferenceSelection(prepared,plan.referenceSelection.get())+X::NewMarkersClear(prepared);
+        auto before=reference+X::ExpansionAtConfirmation(prepared);
+        auto effect=reference+X::ExpansionAtConfirmation(prepared,plan.quote.operationId);
+        if (before.empty() || effect.empty()) throw std::invalid_argument("missing native debit authority");
+        auto sql=M::CoordinatorSql(plan);
+        sql.reserve=[plan,before]{return M::Detail::Reserve(plan.fence.key,plan.fence.revision,
+            plan.quote,plan.before,plan.purchaseEpoch,false,true,before);};
+        sql.apply=[plan,effect]{return M::Detail::Apply(plan.fence.key,plan.fence.revision+1,
+            plan.quote,plan.before,plan.purchaseEpoch,true,effect);};
+        return sql;
     }
 
     bool SameNativeExpansionPlan(M::Plan const& a,M::Plan const& b)
@@ -1506,6 +1534,10 @@ namespace
             a.fence.key.guid==b.fence.key.guid && a.fence.key.account==b.fence.key.account &&
             a.fence.key.token==b.fence.key.token && a.fence.epoch==b.fence.epoch &&
             a.fence.revision==b.fence.revision && a.purchaseEpoch==b.purchaseEpoch &&
+            a.referenceAuthorityRevision==b.referenceAuthorityRevision &&
+            a.referenceProgressionLimit==b.referenceProgressionLimit &&
+            bool(a.referenceSelection)==bool(b.referenceSelection) &&
+            (!a.referenceSelection || *a.referenceSelection==*b.referenceSelection) &&
             P::SameQuote(a.quote,b.quote) && P::SameSnapshot(a.before,b.before);
     }
 
@@ -1552,7 +1584,8 @@ bool WorldSession::BeginManagedIpExpansionPurchase(M::Plan const& plan)
         _pendingChallengeHardcoreDeath || _pendingChallengeRewardBatch || _pendingChallengeSemiPenalty ||
         _challengeRewardCreationActive || _heldChallengeRewardCreation || _heldChallengeRewardCreationItem ||
         _pendingChallengeRewardMail || _pendingChallengeRewardItem || _completedChallengeRewardMail ||
-        HasControlledRelogSavePending() || !ValidNativeExpansionPlan(plan)) return false;
+        HasControlledRelogSavePending() || !ValidNativeExpansionPlan(plan) ||
+        NativeReferenceService(plan.quote.service)) return false; // reference reconciliation not connected yet
     _managedIpPurchaseActive=true;
     struct Reset { bool& active; ~Reset(){active=false;} } reset{_managedIpPurchaseActive};
     if (!MatchesManagedIpPurchaseContext(plan,ManagedIpPurchasePhase::Reserve,false) ||
@@ -1560,10 +1593,15 @@ bool WorldSession::BeginManagedIpExpansionPurchase(M::Plan const& plan)
     // Reuse the existing fresh owner eligibility and exact durable
     // snapshot; caller-provided price/preimage alone grants no authority.
     auto durable=sIndividualProgression->ReadManagedExpansionPurchaseSnapshot(player,*owner,plan.fence,true);
-    if (!durable || !P::SameSnapshot(*durable,plan.before) ||
-        !sIndividualProgression->PrepareExpansionPurchase(player,plan.quote,plan.quote,*durable,plan.purchaseEpoch) ||
-        !MatchesManagedIpPurchaseContext(plan,ManagedIpPurchasePhase::Reserve,false)) return false;
-    auto builders=M::CoordinatorSql(plan);
+    if (!durable || !P::SameSnapshot(*durable,plan.before)) return false;
+    if (NativeReferenceService(plan.quote.service))
+    {
+        if (!sIndividualProgression->RevalidateManagedReferencePurchase(player,plan)) return false;
+    }
+    else if (!sIndividualProgression->PrepareExpansionPurchase(player,plan.quote,plan.quote,*durable,plan.purchaseEpoch))
+        return false;
+    if (!MatchesManagedIpPurchaseContext(plan,ManagedIpPurchasePhase::Reserve,false)) return false;
+    auto builders=NativeCoordinatorSql(plan);
     _pendingManagedIpPurchase=std::make_shared<M::Plan const>(plan);
     auto held=owner->BeginPurchaseInternal(plan.fence.key,plan.quote.operationId,true);
     if (!held) return false; // conservative retained original; no fallback
@@ -1582,10 +1620,16 @@ bool WorldSession::DecideManagedIpExpansionPurchase(M::Plan const& plan,P::Quote
     _managedIpPurchaseActive=true;
     struct Reset { bool& active; ~Reset(){active=false;} } reset{_managedIpPurchaseActive};
     if (!MatchesManagedIpPurchaseContext(plan,ManagedIpPurchasePhase::Decide,true)) return false;
-    auto rechecked=sIndividualProgression->PrepareExpansionPurchase(player,plan.quote,fresh,plan.before,plan.purchaseEpoch);
-    auto after=P::ExpectedAfter(plan.quote,plan.before,plan.purchaseEpoch);
-    bool authorize=rechecked && after && P::SameQuote(rechecked->quote,plan.quote) &&
-        P::SameSnapshot(rechecked->before,plan.before) && P::SameSnapshot(rechecked->after,*after);
+    bool authorize=false;
+    if (NativeReferenceService(plan.quote.service))
+        authorize=P::SameQuote(plan.quote,fresh) && sIndividualProgression->RevalidateManagedReferencePurchase(player,plan);
+    else
+    {
+        auto rechecked=sIndividualProgression->PrepareExpansionPurchase(player,plan.quote,fresh,plan.before,plan.purchaseEpoch);
+        auto after=P::ExpectedAfter(plan.quote,plan.before,plan.purchaseEpoch);
+        authorize=rechecked && after && P::SameQuote(rechecked->quote,plan.quote) &&
+            P::SameSnapshot(rechecked->before,plan.before) && P::SameSnapshot(rechecked->after,*after);
+    }
     if (!MatchesManagedIpPurchaseContext(plan,ManagedIpPurchasePhase::Decide,true)) return false;
     return owner->DecideReservedPurchaseInternal(plan.fence.key,plan.quote.operationId,authorize,true);
 }
@@ -1757,6 +1801,56 @@ std::optional<IndividualProgression::ControlledReferenceOffer> IndividualProgres
 #else
     (void)player; (void)coordinator; (void)fence; (void)service;
     return std::nullopt;
+#endif
+}
+
+std::shared_ptr<M::Plan const> IndividualProgression::PrepareManagedReferencePurchase(
+    Player* player,W::ManagedCharacterCoordinator& coordinator,W::DurableCharacterFence const& fence,
+    ControlledReferenceOffer const& shown,P::Quote const& quote,uint32 purchaseEpoch)
+{
+#ifdef COSMIC_MANAGED_IP_EXPANSION_PURCHASE_API_VERSION
+    auto fresh=ReadManagedReferenceOffer(player,coordinator,fence,shown.service);
+    if (!fresh || !SameReferenceOffer(shown,*fresh) || quote.service!=shown.service ||
+        quote.start!=shown.tariff.start || quote.target!=shown.tariff.target || quote.ceiling!=shown.ceiling ||
+        quote.referenceGuid!=shown.referenceGuid || quote.referenceVersion!=shown.preferenceRevision ||
+        quote.copper!=shown.tariff.total) return {};
+    M::Plan plan{fence,quote,shown.before,purchaseEpoch,true};
+    plan.referenceAuthorityRevision=shown.authorizationRevision;
+    plan.referenceProgressionLimit=static_cast<uint8>(progressionLimit>0?std::min<uint32>(progressionLimit,18):0);
+    auto after=P::ExpectedAfter(quote,shown.before,purchaseEpoch);
+    if (!after || !M::Valid(plan)) return {};
+    auto selection=X::CaptureReferenceSelection({quote,shown.before,*after,purchaseEpoch},
+        plan.referenceAuthorityRevision,plan.referenceProgressionLimit);
+    if (!selection) return {};
+    plan.referenceSelection=std::make_shared<X::ReferenceSelectionGuard const>(std::move(*selection));
+    if (!ValidNativeExpansionPlan(plan) || !RevalidateManagedReferencePurchase(player,plan) ||
+        !player->GetSession()->MatchesManagedCharacterAttachment(coordinator,fence,player) ||
+        !coordinator.MatchesAttachedFence(fence)) return {};
+    return std::make_shared<M::Plan const>(std::move(plan));
+#else
+    (void)player; (void)coordinator; (void)fence; (void)shown; (void)quote; (void)purchaseEpoch;
+    return {};
+#endif
+}
+
+bool IndividualProgression::RevalidateManagedReferencePurchase(Player* player,M::Plan const& plan)
+{
+#ifdef COSMIC_MANAGED_IP_EXPANSION_PURCHASE_API_VERSION
+    if (!ValidNativeExpansionPlan(plan) || !NativeReferenceService(plan.quote.service) ||
+        plan.referenceProgressionLimit!=static_cast<uint8>(progressionLimit>0?std::min<uint32>(progressionLimit,18):0))
+        return false;
+    auto fresh=ReadReferenceOfferFromSnapshot(player,plan.quote.service,plan.before);
+    auto const& q=plan.quote;
+    if (!fresh || fresh->tariff.start!=q.start || fresh->tariff.target!=q.target ||
+        fresh->tariff.total!=q.copper || fresh->ceiling!=q.ceiling ||
+        fresh->referenceGuid!=q.referenceGuid || fresh->preferenceRevision!=q.referenceVersion ||
+        fresh->authorizationRevision!=plan.referenceAuthorityRevision) return false;
+    auto after=P::ExpectedAfter(q,plan.before,plan.purchaseEpoch);
+    auto selection=X::CaptureReferenceSelection({q,plan.before,*after,plan.purchaseEpoch},
+        plan.referenceAuthorityRevision,plan.referenceProgressionLimit);
+    return selection && *selection==*plan.referenceSelection;
+#else
+    (void)player; (void)plan; return false;
 #endif
 }
 
