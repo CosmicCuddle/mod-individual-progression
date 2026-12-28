@@ -834,3 +834,8 @@ IndividualProgression.LimitedSetRepCommand = 1
 #        Default:     "59|270|349|509|510|529|576|589|609|729|730|749|889|890|909"
 #
 IndividualProgression.sharedFactionIdsRegex = "59|270|349|509|510|529|576|589|609|729|730|749|889|890|909"
+
+# N-Questie shared silent progression verification (read-only; opt-in).
+# 0 = disabled, 1 = enable the self-only addon query adapter after native QA.
+# Does not change progression or grant any entitlement.
+IndividualProgression.NQuestieSync.Enable = 0
